@@ -278,7 +278,15 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 	io.WriteString(w, b.String()) //nolint:errcheck
 }
 
-func (s *Server) console(w http.ResponseWriter, r *http.Request) {
+func (s *Server) console(w http.ResponseWriter, r *http.Request) { ConsolePage(w, r) }
+
+// ConsolePage serves the operations console's page. A node serves it at
+// the root when Console is set. An embedder that keeps its own page at
+// the root leaves Console off and mounts this where it wants the console,
+// say at /switch/. Every request the page makes is relative (api/status,
+// api/stream), so the embedder must answer the API under the same prefix:
+// http.StripPrefix over the server's Handler does that.
+func ConsolePage(w http.ResponseWriter, r *http.Request) {
 	b, err := consoleFS.ReadFile("console.html")
 	if err != nil {
 		http.Error(w, "console unavailable", http.StatusInternalServerError)

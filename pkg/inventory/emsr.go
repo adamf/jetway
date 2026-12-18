@@ -103,7 +103,9 @@ type Controller struct {
 	// Authorized, when set, is the cabin's authorised capacity, as the
 	// inventory's field of the same name is: the ladder is then nested
 	// under the bookings the cabin may hold and not under its seats. The
-	// forecaster is still told the seats.
+	// forecaster is still told the seats. Give it the inventory's
+	// CabinLimit, and an analyst's hold on a cabin's capacity nests the
+	// ladder too.
 	Authorized func(carrier, flightNum, wireDate, board, compartment string, seats int) int
 	// BidPrice, when set, values a cabin's marginal seat for network
 	// control in place of the ladder's displacement cost: the caller's

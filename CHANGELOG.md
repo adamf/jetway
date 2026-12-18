@@ -5,6 +5,29 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
+## v0.1.110 — An analyst's holds, and a class that closes with the class above it
+- `pkg/inventory` let a low class sell after the class above it had
+  closed. A class was counted against its own authorisation and not
+  against the authorisations above it. With a ladder of 174, 100 and 40
+  and 90 sold in the middle class and 10 in the low one, the middle class
+  was closed and the low one had 30 left. The passenger of the dearer
+  fare bought the cheaper one. A class may now take the least of what it
+  and each class above it has left.
+- An analyst can hold a number over the optimiser. `SetAuthorization`
+  holds a class's authorisation on a departure, and `SetCapacity` holds a
+  cabin's authorised capacity. A negative number lifts the hold. The
+  ladder stays nested around a held class. `CabinLimit` gives a cabin's
+  limit with the hold applied, and a `Controller` that takes it as its
+  `Authorized` nests its ladder under a held capacity.
+- `Departure` gives the cabins of a departure as an analyst reads them:
+  the seats, the limit and what the optimiser set, and for each class
+  its authorisation, its bookings, what it may still sell, its forced
+  status and whether it is held.
+- `Lift` takes every hold and every forced status off a departure.
+- `api.ConsolePage` serves the console's page. An embedder that keeps
+  its own page at the root mounts the console under a prefix with it.
+  A test holds the page to relative request paths.
+
 ## v0.1.109 — An infant on a lap is nobody's volunteer
 - `pkg/dcs` let an infant on a lap give up a seat it did not hold, and
   counted an infant as a volunteer or as a denied boarding when its adult

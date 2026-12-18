@@ -99,6 +99,11 @@ type Inventory struct {
 	// without walking every key the inventory holds.
 	classes   map[string]map[string]int
 	overrides map[string]string // carrier/flight/date/board/class -> forced status
+	// An analyst's holds (see holds.go): a class's authorisation, by the
+	// key of overrides, and a cabin's authorised capacity, by the key of
+	// sold.
+	holds map[string]int
+	caps  map[string]int
 }
 
 // New returns an empty inventory for a carrier.
@@ -170,10 +175,7 @@ func (inv *Inventory) limitFor(carrier, flight, date, board, class string) (limi
 	if !ok {
 		return 0, false
 	}
-	if inv.Authorized == nil {
-		return seats, true
-	}
-	return max(inv.Authorized(carrier, flight, date, board, comp, seats), 0), true
+	return inv.CabinLimit(carrier, flight, date, board, comp, seats), true
 }
 
 // ladderFor asks revenue management for a cabin's ladder. It is called
@@ -188,12 +190,13 @@ func (inv *Inventory) ladderFor(carrier, flight, date, board, class string) []Le
 	if !ok {
 		return nil
 	}
-	return inv.Levels(carrier, flight, date, board, comp)
+	return inv.held(inv.Levels(carrier, flight, date, board, comp), carrier, flight, date, board)
 }
 
 // classOpen reports how many seats the class may still sell under the
 // ladder: its authorisation less what is sold in it and every class below
-// it, and never less than none. Without a ladder, or for a class not on
+// it, or what a class above it has left when that is less, and never less
+// than none. Without a ladder, or for a class not on
 // it, the cabin's own count decides and this returns -1. The ladder comes
 // from ladderFor, asked before the lock.
 //
@@ -215,12 +218,24 @@ func (inv *Inventory) classOpen(ladder []Level, carrier, flight, date, board, co
 	if at < 0 {
 		return -1
 	}
+	// A booking in a class counts against that class's authorisation and
+	// against the authorisation of every class above it, so the class may
+	// take the least of what each of them has left. Counted against its
+	// own alone, a low class stayed open after the class above it had
+	// closed, and the dearer fare's passenger bought the cheaper one.
 	key := poolKey(carrier, flight, date, board, comp)
 	below := 0
-	for _, l := range ladder[at:] {
+	for _, l := range ladder[at+1:] {
 		below += inv.soldClass[key+"/"+strings.ToUpper(l.Class)]
 	}
-	return max(0, ladder[at].Authorized-below)
+	open := -1
+	for j := at; j >= 0; j-- {
+		below += inv.soldClass[key+"/"+strings.ToUpper(ladder[j].Class)]
+		if left := max(0, ladder[j].Authorized-below); open < 0 || left < open {
+			open = left
+		}
+	}
+	return open
 }
 
 // Decide implements gateway.Responder: a status per segment awaiting one.
@@ -242,7 +257,7 @@ func (inv *Inventory) Decide(ctx context.Context, p *pnr.PNR, peer *gateway.Peer
 			if inv.Network != nil {
 				if _, comp, _, ok := inv.cabin(s.Carrier, s.FlightNum, s.WireDate, s.Board, s.Class); ok {
 					l, f := inv.Network.LadderFares(s.Carrier, s.FlightNum, s.WireDate, s.Board, comp)
-					ladders[s.Key()], fares[s.Key()] = l, f
+					ladders[s.Key()], fares[s.Key()] = inv.held(l, s.Carrier, s.FlightNum, s.WireDate, s.Board), f
 					if inv.Network.BidPrice != nil {
 						if b, ok := inv.Network.BidPrice(s.Carrier, s.FlightNum, s.WireDate, s.Board, comp); ok {
 							netBids[s.Key()] = b
@@ -581,8 +596,8 @@ func (inv *Inventory) Snapshot() []Pool {
 	for i := range out {
 		p := &out[i]
 		p.Authorized = p.Seats
-		if inv.Authorized != nil && p.Seats > 0 {
-			p.Authorized = max(inv.Authorized(p.carrier, p.number, p.Date, p.Board, p.Compartment, p.Seats), 0)
+		if p.Seats > 0 {
+			p.Authorized = inv.CabinLimit(p.carrier, p.number, p.Date, p.Board, p.Compartment, p.Seats)
 		}
 	}
 	return out
