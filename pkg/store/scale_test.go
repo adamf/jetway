@@ -294,3 +294,81 @@ func TestTheFlightIndexAgreesWithAReadingOfEveryRecord(t *testing.T) {
 		t.Errorf("every record has left and %d queue entries are kept", n)
 	}
 }
+
+// A store at its bound on messages takes each new message in the time a
+// message takes, and not the time its whole log takes. It used to copy
+// the id of every message it kept at each write past the bound, and to
+// sort them all when 2 writers' ids arrived out of order. wholesky's
+// carriers each keep 20,000 messages and send some thousands a second:
+// 12,000 senders stood in line for one carrier's log, and the day's loop
+// stood behind them for 4 minutes at each midnight.
+func TestAMessageCostsTheSameAtAnyBound(t *testing.T) {
+	ctx := context.Background()
+	// The ids are made before the write, as a gateway makes them, and
+	// writers race: 1 write in 3 arrives a few places out of order.
+	run := func(bound int) (time.Duration, *Mem) {
+		best := time.Duration(1 << 62)
+		var last *Mem
+		for range 3 {
+			st := NewMem()
+			st.MaxMessages = bound
+			rng := rand.New(rand.NewSource(11))
+			n := 0
+			id := func() string { n++; return fmt.Sprintf("M%09d", n) }
+			write := func(count int) {
+				var held []string
+				for i := 0; i < count; i++ {
+					held = append(held, id())
+					if len(held) < 4 && i < count-1 && rng.Intn(3) == 0 {
+						continue // another writer gets in first
+					}
+					for len(held) > 0 {
+						k := rng.Intn(len(held))
+						if err := st.AppendMessage(ctx, &Message{ID: held[k], Direction: Outbound, Peer: "1A", Raw: []byte("x")}); err != nil {
+							t.Fatal(err)
+						}
+						held = append(held[:k], held[k+1:]...)
+					}
+				}
+			}
+			write(bound + 100)
+			start := time.Now()
+			write(20_000)
+			if d := time.Since(start); d < best {
+				best = d
+			}
+			last = st
+		}
+		return best, last
+	}
+	a, small := run(1_000)
+	b, large := run(40_000)
+	a = max(a, 2*time.Millisecond)
+	if b > 5*a {
+		t.Errorf("20,000 messages took %s at a bound of 1,000 and %s at a bound of 40,000: each write pays for the whole log", a, b)
+	}
+	// What is kept is the newest by id, in order, whatever order they
+	// were written in.
+	for _, c := range []struct {
+		st    *Mem
+		bound int
+	}{{small, 1_000}, {large, 40_000}} {
+		if len(c.st.messageIDs) != c.bound || len(c.st.messages) != c.bound {
+			t.Fatalf("a bound of %d keeps %d ids and %d messages", c.bound, len(c.st.messageIDs), len(c.st.messages))
+		}
+		if !sort.StringsAreSorted(c.st.messageIDs) {
+			t.Fatalf("at a bound of %d the log is out of order", c.bound)
+		}
+		total := c.bound + 100 + 20_000
+		if first, want := c.st.messageIDs[0], fmt.Sprintf("M%09d", total-c.bound+1); first != want {
+			t.Errorf("at a bound of %d the oldest message kept is %s; it is %s when the newest %d are kept", c.bound, first, want, c.bound)
+		}
+		if got, err := c.st.ListMessages(ctx, MessageFilter{Limit: 3}); err != nil || len(got) != 3 || got[2].ID != fmt.Sprintf("M%09d", total) || got[0].ID != fmt.Sprintf("M%09d", total-2) {
+			t.Errorf("the 3 newest messages listed are not the last 3 written, oldest first: %v", err)
+		}
+		// The ids that left are not kept behind the log for ever.
+		if cap(c.st.messageIDs) > 3*c.bound {
+			t.Errorf("a log of %d ids holds room for %d", c.bound, cap(c.st.messageIDs))
+		}
+	}
+}

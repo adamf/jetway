@@ -5,6 +5,18 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
+## v0.1.114 — A message costs the same at any bound
+- The in-memory store at its bound on messages copied the id of every
+  message it kept at each write, and sorted them all when 2 writers' ids
+  arrived out of order. At a bound of 40,000 a message took 0.4 ms with
+  the lock held. wholesky's carriers each keep 20,000 messages and send
+  some thousands a second: 12,000 senders waited for 1 carrier's log, and
+  the simulator's day waited behind them for 4 minutes at each midnight.
+- The log now moves along its array, and an id that arrives out of order
+  goes to its place a few from the end. 20,000 messages take the same
+  time at a bound of 1,000 and at one of 40,000. What is kept is the
+  same: the newest by id, in order.
+
 ## v0.1.113 — A store whose lock is held for the work asked, and not for the store's size
 - The in-memory store read every record to find one flight's records,
   with its lock held. A store of 200,000 records took 45 ms for each
