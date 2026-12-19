@@ -38,7 +38,8 @@ Usage:
   jetwayctl schema                     print the database schema
 
 Environment:
-  JETWAY_URL   gateway base URL (default http://127.0.0.1:8080)
+  JETWAY_URL       gateway base URL (default http://127.0.0.1:8080)
+  JETWAY_TIMEOUT   how long to wait for the gateway (default 30s)
 `
 
 func main() {
@@ -89,8 +90,18 @@ func base() string {
 	return "http://127.0.0.1:8080"
 }
 
+// timeout is how long a command waits for the node: JETWAY_TIMEOUT, or
+// 30 seconds. A node that took a request and never answered used to hold
+// a command for ever, and with it the script that ran it.
+func timeout() time.Duration {
+	if d, err := time.ParseDuration(os.Getenv("JETWAY_TIMEOUT")); err == nil && d > 0 {
+		return d
+	}
+	return 30 * time.Second
+}
+
 func get(path string, out any) error {
-	resp, err := http.Get(base() + path)
+	resp, err := (&http.Client{Timeout: timeout()}).Get(base() + path)
 	if err != nil {
 		return err
 	}
@@ -117,7 +128,7 @@ func post(path string, in, out any) error {
 		}
 		body = bytes.NewReader(b)
 	}
-	resp, err := http.Post(base()+path, "application/json", body)
+	resp, err := (&http.Client{Timeout: timeout()}).Post(base()+path, "application/json", body)
 	if err != nil {
 		return err
 	}
@@ -449,7 +460,9 @@ func cmdExport(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	resp, err := http.Get(base() + "/api/admin/export")
+	// An export is every record: it may take long to send, and the wait
+	// is for its first byte.
+	resp, err := (&http.Client{Transport: &http.Transport{ResponseHeaderTimeout: timeout()}}).Get(base() + "/api/admin/export")
 	if err != nil {
 		return err
 	}

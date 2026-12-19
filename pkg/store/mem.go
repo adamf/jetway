@@ -53,9 +53,20 @@ type Mem struct {
 	dedup   map[string]string // direction|peer|key -> message id
 	counter uint64
 
-	queue        map[string]*QueueItem // by id
-	queueIDs     []string              // ULIDs, kept sorted
-	queuePending map[string]string     // queue|pnr|code -> id, pending items only
+	// byFlight is, for each flight, the ids of the records that have an
+	// air segment on it, cancelled or not. A lookup by flight reads these
+	// records and not the store, and asks of each what the reading of
+	// every record asked: the index narrows, it does not answer.
+	byFlight map[string]map[string]struct{}
+
+	queue map[string]*QueueItem // by id
+	// queueIDs is the items' ids in order (ULIDs, kept sorted). The id of
+	// an item that has left with its record stays in it until enough have
+	// left to be worth the copy: queueGone counts them.
+	queueIDs     []string
+	queueGone    int
+	queueOf      map[string][]string // record id -> its items' ids
+	queuePending map[string]string   // queue|pnr|code -> id, pending items only
 }
 
 func (s *Mem) now() time.Time {
@@ -74,7 +85,10 @@ func NewMem() *Mem {
 		events:    map[string][]Event{},
 		dedup:     map[string]string{},
 
+		byFlight: map[string]map[string]struct{}{},
+
 		queue:        map[string]*QueueItem{},
+		queueOf:      map[string][]string{},
 		queuePending: map[string]string{},
 	}
 }
@@ -150,12 +164,7 @@ func (s *Mem) Purge(ctx context.Context, before time.Time) (Purged, error) {
 		if !p.UpdatedAt.Before(before) {
 			continue
 		}
-		delete(s.byLocator, p.RecordLocator)
-		delete(s.pnrs, id)
-		delete(s.events, id)
-		queued := len(s.queueIDs)
-		s.dropQueueForRecordLocked(id)
-		out.QueueItems += queued - len(s.queueIDs)
+		out.QueueItems += s.forgetRecordLocked(id, p)
 		out.Records++
 	}
 	return out, nil
@@ -172,12 +181,7 @@ func (s *Mem) PruneRecords(ctx context.Context, keep func(*pnr.PNR) bool) (Purge
 		if keep(p) {
 			continue
 		}
-		delete(s.byLocator, p.RecordLocator)
-		delete(s.pnrs, id)
-		delete(s.events, id)
-		queued := len(s.queueIDs)
-		s.dropQueueForRecordLocked(id)
-		out.QueueItems += queued - len(s.queueIDs)
+		out.QueueItems += s.forgetRecordLocked(id, p)
 		out.Records++
 	}
 	return out, nil
@@ -223,10 +227,7 @@ func (s *Mem) trimRecordsLocked() {
 		if p == nil {
 			continue // pruned or purged before it came to the top
 		}
-		delete(s.byLocator, p.RecordLocator)
-		delete(s.pnrs, id)
-		delete(s.events, id)
-		s.dropQueueForRecordLocked(id)
+		s.forgetRecordLocked(id, p)
 	}
 }
 
@@ -273,22 +274,104 @@ func (h *idHeap) Pop() any {
 	return x
 }
 
-// dropQueueForRecordLocked removes queue items belonging to a discarded record.
-// A queue item that outlives its record is a task nobody can action.
-func (s *Mem) dropQueueForRecordLocked(pnrID string) {
-	keep := s.queueIDs[:0]
-	for _, id := range s.queueIDs {
+// forgetRecordLocked takes a record out of the store with its events, its
+// place in the indexes and its queue items, and reports how many items
+// went with it.
+func (s *Mem) forgetRecordLocked(id string, p *pnr.PNR) int {
+	delete(s.byLocator, p.RecordLocator)
+	s.unindexLocked(p)
+	delete(s.pnrs, id)
+	delete(s.events, id)
+	return s.dropQueueForRecordLocked(id)
+}
+
+// indexLocked and unindexLocked keep byFlight in step with a record as it
+// is stored. The key is the flight alone: the date and whether the
+// segment is live are the lookup's to ask of the record.
+func (s *Mem) indexLocked(p *pnr.PNR) {
+	for i := range p.Segments {
+		sg := &p.Segments[i]
+		if sg.Type != pnr.SegmentAir {
+			continue
+		}
+		key := NormaliseFlightKey(sg.Carrier + sg.FlightNum)
+		on := s.byFlight[key]
+		if on == nil {
+			on = map[string]struct{}{}
+			s.byFlight[key] = on
+		}
+		on[p.ID] = struct{}{}
+	}
+}
+
+func (s *Mem) unindexLocked(p *pnr.PNR) {
+	for i := range p.Segments {
+		sg := &p.Segments[i]
+		if sg.Type != pnr.SegmentAir {
+			continue
+		}
+		key := NormaliseFlightKey(sg.Carrier + sg.FlightNum)
+		if on := s.byFlight[key]; on != nil {
+			delete(on, p.ID)
+			if len(on) == 0 {
+				delete(s.byFlight, key)
+			}
+		}
+	}
+}
+
+// putRecordLocked stores a copy of a record under its id and brings the
+// indexes in line with it.
+func (s *Mem) putRecordLocked(p *pnr.PNR) {
+	if old := s.pnrs[p.ID]; old != nil {
+		s.unindexLocked(old)
+	}
+	c := clonePNR(p)
+	s.pnrs[p.ID] = c
+	s.byLocator[p.RecordLocator] = p.ID
+	s.indexLocked(c)
+}
+
+// dropQueueForRecordLocked removes the queue items of a record that has
+// left, and reports how many there were.
+//
+// It reads the record's own items and not the queue. It used to read the
+// whole queue and copy it for each record that left: 20,000 records with
+// an item each took 3 seconds to leave, under the store's lock, and a
+// store of a million would have taken hours. The ids stay in queueIDs,
+// which every reader already passes over, until half of it is such ids.
+func (s *Mem) dropQueueForRecordLocked(pnrID string) int {
+	ids := s.queueOf[pnrID]
+	if len(ids) == 0 {
+		return 0
+	}
+	delete(s.queueOf, pnrID)
+	n := 0
+	for _, id := range ids {
 		it := s.queue[id]
-		if it == nil || it.PNRID != pnrID {
-			keep = append(keep, id)
+		if it == nil {
 			continue
 		}
 		if it.Pending() {
 			delete(s.queuePending, pendingKey(it.Queue, it.PNRID, it.Code, it.SegmentRef))
 		}
 		delete(s.queue, id)
+		n++
 	}
-	s.queueIDs = append([]string(nil), keep...)
+	s.queueGone += n
+	if s.queueGone > 64 && 2*s.queueGone > len(s.queueIDs) {
+		keep := make([]string, 0, len(s.queue))
+		for _, id := range s.queueIDs {
+			if _, ok := s.queue[id]; ok {
+				keep = append(keep, id)
+			}
+		}
+		s.queueIDs, s.queueGone = keep, 0
+	}
+	if len(s.queue) == 0 {
+		s.queueIDs, s.queueGone = nil, 0
+	}
+	return n
 }
 
 func (s *Mem) UpdateMessage(ctx context.Context, m *Message) error {
@@ -385,8 +468,7 @@ func (s *Mem) CreatePNR(ctx context.Context, p *pnr.PNR, events []Event) error {
 		return ErrDuplicate
 	}
 	p.Version = 1
-	s.pnrs[p.ID] = clonePNR(p)
-	s.byLocator[p.RecordLocator] = p.ID
+	s.putRecordLocked(p)
 	s.noteRecordLocked(p.ID)
 	s.appendEventsLocked(p.ID, events)
 	s.trimRecordsLocked()
@@ -404,8 +486,7 @@ func (s *Mem) UpdatePNR(ctx context.Context, p *pnr.PNR, expected int64, events 
 		return ErrConflict
 	}
 	p.Version = expected + 1
-	s.pnrs[p.ID] = clonePNR(p)
-	s.byLocator[p.RecordLocator] = p.ID
+	s.putRecordLocked(p)
 	s.appendEventsLocked(p.ID, events)
 	return nil
 }
@@ -437,13 +518,11 @@ func (s *Mem) DividePNR(ctx context.Context, parent *pnr.PNR, expected int64,
 	}
 
 	parent.Version = expected + 1
-	s.pnrs[parent.ID] = clonePNR(parent)
-	s.byLocator[parent.RecordLocator] = parent.ID
+	s.putRecordLocked(parent)
 	s.appendEventsLocked(parent.ID, parentEvents)
 
 	child.Version = 1
-	s.pnrs[child.ID] = clonePNR(child)
-	s.byLocator[child.RecordLocator] = child.ID
+	s.putRecordLocked(child)
 	s.noteRecordLocked(child.ID)
 	s.appendEventsLocked(child.ID, childEvents)
 	s.trimRecordsLocked()
@@ -543,6 +622,7 @@ func (s *Mem) Enqueue(ctx context.Context, item *QueueItem) error {
 		return ErrDuplicate
 	}
 	s.queue[item.ID] = cloneQueueItem(item)
+	s.queueOf[item.PNRID] = append(s.queueOf[item.PNRID], item.ID)
 	s.queueIDs = append(s.queueIDs, item.ID)
 	if n := len(s.queueIDs); n > 1 && s.queueIDs[n-1] < s.queueIDs[n-2] {
 		sort.Strings(s.queueIDs)
@@ -816,9 +896,13 @@ func (s *Mem) findOnFlight(flightKey, wireDate string, limit int, match func(*pn
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	// The flight's records, and not the store's: a store of 200,000
+	// records took 45 ms to read for each flight, under the lock, and a
+	// simulator that asked for 150 flights a minute never caught up.
 	var out []*pnr.PNR
-	for _, p := range s.pnrs {
-		if !match(p, flightKey, wireDate) {
+	for id := range s.byFlight[NormaliseFlightKey(flightKey)] {
+		p := s.pnrs[id]
+		if p == nil || !match(p, flightKey, wireDate) {
 			continue
 		}
 		out = append(out, clonePNR(p))

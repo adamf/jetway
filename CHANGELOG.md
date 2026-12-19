@@ -5,6 +5,31 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
+## v0.1.113 — A store whose lock is held for the work asked, and not for the store's size
+- The in-memory store read every record to find one flight's records,
+  with its lock held. A store of 200,000 records took 45 ms for each
+  flight. wholesky asked for 150 flights a minute as they came to their
+  name lists: the questions came faster than the answers, 4,000 callers
+  waited for the lock, and the simulator's day stood behind them and did
+  not begin. The store now keeps, for each flight, the records that have
+  a segment on it. A lookup reads those and asks each one what the
+  reading of every record asked, so the answers are the same: the
+  lookup that took 45 ms takes 3 microseconds. A test holds the index
+  to that reading through 3,000 writes, divisions and removals.
+- A record that left the store read the whole queue to take its items
+  with it, and copied it. 20,000 records with an item each took 3
+  seconds to prune, under the lock, and the time grew with the square of
+  the number. Each record now has a list of its own items, and the
+  queue's order is copied when half of it is items that have left.
+  20,000 records now leave in 15 ms. The bound on records had the same
+  cost at each write past it.
+- `jetwayctl` waited for ever for a node that took a request and did not
+  answer. A command now gives up after `JETWAY_TIMEOUT`, which is 30
+  seconds when it is not set.
+- Not changed: a lookup by document number or by a partner's locator
+  still reads every record. Each runs once for a ticketing message and
+  not once for a flight.
+
 ## v0.1.112 — A lean on the ladder, and a booking record that can be read
 - `inventory.Controller.Adjust` is the carrier's own lean on a ladder
   that the optimiser made: a standing instruction of its analysts. It is
