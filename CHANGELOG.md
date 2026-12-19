@@ -5,6 +5,17 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
+## v0.1.111 — A bounded store that does not sort at each write
+- The in-memory store sorted the id of every record at each write past
+  its bound on records, to discard 1. A store with a bound of 20,000
+  that was loaded with 300,000 records sorted 20,001 ids 280,000 times.
+  wholesky's fill of 5 large carriers spent 41 % of its processor time
+  there and took over 15 minutes. It now takes 11 seconds.
+- The oldest record now comes off a heap. The rule is the same: the
+  records whose ids sort last are kept. A test works the rule the slow
+  way through 3,000 writes, prunes and changes of the bound, and holds
+  the store to it.
+
 ## v0.1.110 — An analyst's holds, and a class that closes with the class above it
 - `pkg/inventory` let a low class sell after the class above it had
   closed. A class was counted against its own authorisation and not

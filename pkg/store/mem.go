@@ -1,6 +1,7 @@
 package store
 
 import (
+	"container/heap"
 	"context"
 	"sort"
 	"strconv"
@@ -39,6 +40,11 @@ type Mem struct {
 	pnrs      map[string]*pnr.PNR // by id
 	byLocator map[string]string   // locator -> id
 	events    map[string][]Event
+	// oldest is the records' ids as a heap, least first, for the bound on
+	// records. The id of a record that has gone stays in it until it comes
+	// to the top. oldestWhole says every live record's id is in it.
+	oldest      idHeap
+	oldestWhole bool
 
 	// dedup is keyed by direction, peer and application key. Direction is part
 	// of the key because an acknowledgement we sent and a request a partner
@@ -199,23 +205,72 @@ func (s *Mem) trimMessagesLocked() {
 
 // trimRecordsLocked discards the oldest records once the bound is exceeded.
 // Ids are time-ordered, so the oldest sort first.
+//
+// The oldest comes off a heap. This used to sort every id in the store at
+// each write past the bound, to drop 1 record: a store at a bound of
+// 20,000 that was loaded with 300,000 records sorted 20,001 ids 280,000
+// times.
 func (s *Mem) trimRecordsLocked() {
 	if s.MaxRecords <= 0 || len(s.pnrs) <= s.MaxRecords {
 		return
 	}
-	ids := make([]string, 0, len(s.pnrs))
-	for id := range s.pnrs {
-		ids = append(ids, id)
+	if !s.oldestWhole {
+		s.rebuildOldestLocked()
 	}
-	sort.Strings(ids)
-	for _, id := range ids[:len(ids)-s.MaxRecords] {
-		if p := s.pnrs[id]; p != nil {
-			delete(s.byLocator, p.RecordLocator)
+	for len(s.pnrs) > s.MaxRecords && len(s.oldest) > 0 {
+		id := heap.Pop(&s.oldest).(string)
+		p := s.pnrs[id]
+		if p == nil {
+			continue // pruned or purged before it came to the top
 		}
+		delete(s.byLocator, p.RecordLocator)
 		delete(s.pnrs, id)
 		delete(s.events, id)
 		s.dropQueueForRecordLocked(id)
 	}
+}
+
+// noteRecordLocked puts a new record's id on the heap. A store with no
+// bound keeps no heap, and the heap is then built when a bound first
+// needs it.
+func (s *Mem) noteRecordLocked(id string) {
+	if s.MaxRecords <= 0 {
+		s.oldestWhole = false
+		return
+	}
+	if !s.oldestWhole {
+		return
+	}
+	heap.Push(&s.oldest, id)
+	// Ids of records that were pruned collect under the top. When they
+	// are most of the heap it is built again from the records.
+	if len(s.oldest) > 2*len(s.pnrs)+1024 {
+		s.rebuildOldestLocked()
+	}
+}
+
+func (s *Mem) rebuildOldestLocked() {
+	s.oldest = s.oldest[:0]
+	for id := range s.pnrs {
+		s.oldest = append(s.oldest, id)
+	}
+	heap.Init(&s.oldest)
+	s.oldestWhole = true
+}
+
+// idHeap is a heap of ids with the least on top.
+type idHeap []string
+
+func (h idHeap) Len() int           { return len(h) }
+func (h idHeap) Less(i, j int) bool { return h[i] < h[j] }
+func (h idHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
+func (h *idHeap) Push(x any)        { *h = append(*h, x.(string)) }
+func (h *idHeap) Pop() any {
+	old := *h
+	n := len(old)
+	x := old[n-1]
+	*h = old[:n-1]
+	return x
 }
 
 // dropQueueForRecordLocked removes queue items belonging to a discarded record.
@@ -332,6 +387,7 @@ func (s *Mem) CreatePNR(ctx context.Context, p *pnr.PNR, events []Event) error {
 	p.Version = 1
 	s.pnrs[p.ID] = clonePNR(p)
 	s.byLocator[p.RecordLocator] = p.ID
+	s.noteRecordLocked(p.ID)
 	s.appendEventsLocked(p.ID, events)
 	s.trimRecordsLocked()
 	return nil
@@ -388,6 +444,7 @@ func (s *Mem) DividePNR(ctx context.Context, parent *pnr.PNR, expected int64,
 	child.Version = 1
 	s.pnrs[child.ID] = clonePNR(child)
 	s.byLocator[child.RecordLocator] = child.ID
+	s.noteRecordLocked(child.ID)
 	s.appendEventsLocked(child.ID, childEvents)
 	s.trimRecordsLocked()
 	return nil
