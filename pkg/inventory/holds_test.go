@@ -179,6 +179,18 @@ func TestADeparturesCabinsAsAnAnalystReadsThem(t *testing.T) {
 	if c := cabins[0].Classes; c[2].Authorized != 40 || c[2].Held || c[1].Status != "" || c[1].Open != 20 {
 		t.Errorf("after the lift: %+v", c)
 	}
+	// Every departure's holds go at once when the date begins again.
+	inv.SetAuthorization("WN", "2554", "26NOV", "BNA", "K", 2)
+	inv.SetCapacity("WN", "2554", "26NOV", "BNA", "Y", 100)
+	inv.SetOverride("WN", "1", "26NOV", "BNA", "Y", "UC")
+	inv.LiftAll()
+	cabins, _ = inv.Departure("WN", "2554", "26NOV", "BNA")
+	if c := cabins[0]; c.Classes[2].Authorized != 40 || c.Limit != 174 || c.LimitHeld {
+		t.Errorf("after every hold is lifted: %+v", c)
+	}
+	if other, _ := inv.Departure("WN", "1", "26NOV", "BNA"); len(other) != 3 || other[2].Classes[0].Status != "" || other[2].Classes[0].Open != 174 {
+		t.Errorf("another flight's forced status outlived LiftAll: %+v", other[2])
+	}
 	// The lift is of one departure: another flight keeps its holds.
 	inv.SetAuthorization("WN", "25540", "26NOV", "BNA", "K", 1)
 	inv.Lift("WN", "2554", "26NOV", "BNA")
@@ -201,5 +213,76 @@ func TestAHoldStandsUnderNetworkControl(t *testing.T) {
 	}
 	if got := decide(t, inv, seg("2554", "K", "HN", 1)); got != "UC" {
 		t.Fatalf("the 4th K under a hold of 3 should be unable: %s", got)
+	}
+}
+
+// The price of a cabin's next seat is the fare of the cheapest class that
+// is on sale. A class that the class above it has closed is not on sale.
+// With 90 sold in M and 10 in K under the ladder 174 / 100 / 40, M and K
+// are closed and the next seat is Y's, at 400. Counted by its own limit
+// alone, K had 30 left and priced the seat at 100.
+func TestTheBidPriceIsOfAClassThatIsOnSale(t *testing.T) {
+	inv := New("WN", b737())
+	inv.Levels = ladder(174, 100, 40)
+	decide(t, inv, seg("2554", "K", "HN", 10))
+	decide(t, inv, seg("2554", "M", "HN", 90))
+	lad := inv.Levels("WN", "2554", "26NOV", "BNA", "Y")
+	fares := map[string]float64{"Y": 400, "M": 200, "K": 100}
+	key := poolKey("WN", "2554", "26NOV", "BNA", "Y")
+	if got, ok := inv.bidPrice(lad, fares, key); !ok || got != 400 {
+		t.Errorf("the next seat is priced at %.0f, want Y's 400", got)
+	}
+	// A cancellation in M reopens M and K: the next seat is K's.
+	inv.Release(nil, seg("2554", "M", "XX", 5), "HK")
+	if got, _ := inv.bidPrice(lad, fares, key); got != 100 {
+		t.Errorf("with 5 of M given back the next seat is priced at %.0f, want K's 100", got)
+	}
+}
+
+// A carrier's lean on the optimiser is on every ladder the controller
+// gives: the one the cabin sells under, and the one network control
+// reads with its fares.
+func TestTheControllersLadderTakesTheCarriersLean(t *testing.T) {
+	rm := &Controller{Capacity: b737(), Forecast: func(_, _, _, _, _ string, seats int) []ClassDemand {
+		return []ClassDemand{{Class: "Y", Fare: 400, Mean: 20, StdDev: 5}, {Class: "K", Fare: 100, Mean: 300, StdDev: 30}}
+	}}
+	plain := rm.Levels("WN", "2554", "26NOV", "BNA", "Y")
+	if len(plain) != 2 || plain[1].Authorized <= 0 {
+		t.Fatalf("the optimiser's ladder: %+v", plain)
+	}
+	var asked []string
+	rm.Adjust = func(carrier, flight, date, board, comp string, lv []Level) []Level {
+		asked = append(asked, carrier+flight+"/"+date+"/"+board+"/"+comp)
+		out := append([]Level(nil), lv...)
+		out[1].Authorized = 7 // sell 7 seats in K and no more
+		return out
+	}
+	if got := rm.Levels("WN", "2554", "26NOV", "BNA", "Y"); got[1].Authorized != 7 || got[0].Authorized != plain[0].Authorized {
+		t.Errorf("the ladder with the lean: %+v", got)
+	}
+	if got, fares := rm.LadderFares("WN", "2554", "26NOV", "BNA", "Y"); got[1].Authorized != 7 || fares["K"] != 100 {
+		t.Errorf("the ladder network control reads: %+v %v", got, fares)
+	}
+	if len(asked) != 2 || asked[0] != "WN2554/26NOV/BNA/Y" {
+		t.Errorf("the lean was asked for %v", asked)
+	}
+	// The inventory sells under it, with network control and without.
+	for _, network := range []bool{false, true} {
+		inv := New("WN", b737())
+		inv.Levels = rm.Levels
+		if network {
+			inv.Network = rm
+		}
+		if got := decide(t, inv, seg("2554", "K", "HN", 7)); got != "KK" {
+			t.Fatalf("7 in K under a lean of 7 (network %v): %s", network, got)
+		}
+		if got := decide(t, inv, seg("2554", "K", "HN", 1)); got != "UC" {
+			t.Fatalf("the 8th K under a lean of 7 (network %v): %s", network, got)
+		}
+	}
+	// A flight the carrier does not operate has no ladder to lean on.
+	asked = nil
+	if got := rm.Levels("WN", "9999", "26NOV", "BNA", "Y"); got != nil || len(asked) != 0 {
+		t.Errorf("a flight that is not flown: %+v, asked %v", got, asked)
 	}
 }

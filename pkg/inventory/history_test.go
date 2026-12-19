@@ -388,3 +388,61 @@ func TestAuthorizationsFromControls(t *testing.T) {
 		t.Errorf("authorisations %v: M is held back less than Y and may still not take more", got)
 	}
 }
+
+// The record's curve is what was sold at a departure in each time frame
+// and class. One departure gives its own bookings. A second is weighed
+// with the first: with a memory of 26 departures the first counts for 25
+// parts in 27 of the second, so 4 seats then 6 seats read as 5.04.
+func TestTheRecordsCurveIsWhatWasSold(t *testing.T) {
+	h := NewHistory([]string{"Y", "K"}, 4)
+	if c := h.Curve(); len(c) != 4 || len(c[0]) != 2 || c[2][1] != 0 {
+		t.Fatalf("an empty record's curve: %v", c)
+	}
+	sell := func(k int) {
+		l := h.Begin()
+		l.Expose(1, "K", 1)
+		l.Sale(1, "K", "K", k, float64(k)*100)
+		l.Expose(3, "Y", 1)
+		l.Sale(3, "Y", "Y", 2, 800)
+		h.Record(l)
+	}
+	sell(4)
+	c := h.Curve()
+	if c[1][1] != 4 || c[3][0] != 2 || c[1][0] != 0 || c[0][1] != 0 {
+		t.Fatalf("after a departure that sold 4 in K in frame 1 and 2 in Y in frame 3: %v", c)
+	}
+	sell(6)
+	want := (4*(25.0/27) + 6) / (25.0/27 + 1)
+	if got := h.Curve()[1][1]; got < want-0.001 || got > want+0.001 {
+		t.Errorf("4 seats then 6 read as %.4f, want %.4f", got, want)
+	}
+}
+
+// A record can be read by another method than the one it was written
+// under, and the reading changes at once.
+func TestARecordIsReadByTheMethodSet(t *testing.T) {
+	h := NewHistory([]string{"Y", "K"}, 2)
+	for d := 0; d < 10; d++ {
+		l := h.Begin()
+		// K is the lowest on sale for half of frame 0 and sells 6. Y alone
+		// is on sale for the other half and sells 1.
+		l.Expose(0, "K", 0.5)
+		l.Sale(0, "K", "K", 6, 600)
+		l.Expose(0, "Y", 0.5)
+		l.Sale(0, "Y", "Y", 1, 400)
+		h.Record(l)
+	}
+	fare := func(c string) float64 { return map[string]float64{"Y": 400, "K": 100}[c] }
+	h.SetMethod(SalesAsDemand)
+	sales := h.ToCome(0, 1, fare)
+	h.SetMethod(Unconstrained)
+	open := h.ToCome(0, 1, fare)
+	// Sales read as demand: K's 6. Unconstrained: K sold 6 in half the
+	// frame, so 12 in a whole one.
+	if k := sales[1].Mean; k < 5.9 || k > 6.1 {
+		t.Errorf("sales read as demand give K %.2f, want its 6 sold", k)
+	}
+	if k := open[1].Mean; k < 11.8 || k > 12.2 {
+		t.Errorf("unconstrained, K's demand is %.2f, want 12: 6 sold in half the frame", k)
+	}
+}

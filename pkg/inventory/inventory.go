@@ -218,12 +218,18 @@ func (inv *Inventory) classOpen(ladder []Level, carrier, flight, date, board, co
 	if at < 0 {
 		return -1
 	}
-	// A booking in a class counts against that class's authorisation and
-	// against the authorisation of every class above it, so the class may
-	// take the least of what each of them has left. Counted against its
-	// own alone, a low class stayed open after the class above it had
-	// closed, and the dearer fare's passenger bought the cheaper one.
-	key := poolKey(carrier, flight, date, board, comp)
+	return inv.openAt(ladder, poolKey(carrier, flight, date, board, comp), at)
+}
+
+// openAt is how many seats the class at one place on a ladder may still
+// sell in the cabin with the given key.
+//
+// A booking in a class counts against that class's authorisation and
+// against the authorisation of every class above it, so the class may
+// take the least of what each of them has left. Counted against its own
+// alone, a low class stayed open after the class above it had closed,
+// and the dearer fare's passenger bought the cheaper one.
+func (inv *Inventory) openAt(ladder []Level, key string, at int) int {
 	below := 0
 	for _, l := range ladder[at+1:] {
 		below += inv.soldClass[key+"/"+strings.ToUpper(l.Class)]

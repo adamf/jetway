@@ -5,6 +5,21 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
+## v0.1.112 — A lean on the ladder, and a booking record that can be read
+- `inventory.Controller.Adjust` is the carrier's own lean on a ladder
+  that the optimiser made: a standing instruction of its analysts. It is
+  applied to the ladder a cabin sells under and to the one that network
+  control reads with its fares.
+- The price of a cabin's next seat was the fare of a class that was not
+  on sale. `bidPrice` counted a class open by its own limit alone, as
+  the inventory did before v0.1.110. It now asks the same question as a
+  sale does.
+- `History.Curve` gives the record's bookings by time frame and class.
+  `History.SetMethod` changes how a record is read: each record holds
+  what any of the 3 methods needs.
+- `Inventory.LiftAll` takes every hold and every forced status off every
+  departure, for a system that sells one date again and again.
+
 ## v0.1.111 — A bounded store that does not sort at each write
 - The in-memory store sorted the id of every record at each write past
   its bound on records, to discard 1. A store with a bound of 20,000

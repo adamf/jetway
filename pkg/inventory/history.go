@@ -219,6 +219,34 @@ func (h *History) Record(l *Log) {
 	h.est = nil
 }
 
+// SetMethod changes how the record is read. The record itself is by
+// strategy and by class both, so any method can read what another wrote.
+func (h *History) SetMethod(m Method) {
+	if h.Method != m {
+		h.Method, h.est = m, nil
+	}
+}
+
+// Curve is the record's bookings: for each time frame, the seats booked
+// in each class at a departure, as the record weighs its departures. The
+// classes are in the order of Classes. It is what was sold under the
+// controls then in force, and not the demand: a class that was closed
+// sold nothing. An empty record gives zeros.
+func (h *History) Curve() [][]float64 {
+	out := make([][]float64, h.Frames)
+	n := len(h.Classes)
+	for f := range out {
+		out[f] = make([]float64, n)
+		if h.weight <= 0 {
+			continue
+		}
+		for c := 0; c < n; c++ {
+			out[f][c] = float64(h.class[f*n+c]) / h.weight
+		}
+	}
+	return out
+}
+
 // trusted is the least time on record under a strategy, in frames, for
 // what was sold under it to be believed. Below it the strategy counts as
 // never tried. The record is weighed down at each departure, so a

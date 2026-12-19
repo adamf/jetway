@@ -259,3 +259,14 @@ func (inv *Inventory) Lift(carrier, flight, wireDate, board string) {
 		}
 	}
 }
+
+// LiftAll takes every hold and every forced status off every departure. A
+// system that sells one date again and again calls it when the date
+// begins again, so that an analyst's hold on yesterday's flight is not
+// on today's.
+func (inv *Inventory) LiftAll() {
+	inv.mu.Lock()
+	defer inv.mu.Unlock()
+	inv.overrides = map[string]string{}
+	inv.holds, inv.caps = nil, nil
+}

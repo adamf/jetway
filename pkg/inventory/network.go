@@ -38,7 +38,7 @@ func (c *Controller) LadderFares(carrier, flightNum, wireDate, board, compartmen
 	for _, d := range demand {
 		fares[d.Class] = d.Fare
 	}
-	return EMSRb(c.limit(carrier, flightNum, wireDate, board, compartment, seats), demand), fares
+	return c.adjusted(carrier, flightNum, wireDate, board, compartment, EMSRb(c.limit(carrier, flightNum, wireDate, board, compartment, seats), demand)), fares
 }
 
 // bidPrice is the displacement cost of one more seat in a cabin: the fare
@@ -53,11 +53,10 @@ func (inv *Inventory) bidPrice(ladder []Level, fares map[string]float64, key str
 	best := math.Inf(1)
 	found := false
 	for at, l := range ladder {
-		below := 0
-		for _, m := range ladder[at:] {
-			below += inv.soldClass[key+"/"+m.Class]
-		}
-		if l.Authorized-below > 0 {
+		// Open as the inventory sells it: under its own authorisation and
+		// under each one above it. Counted against its own alone, a class
+		// that a higher class had closed still set the price of the seat.
+		if inv.openAt(ladder, key, at) > 0 {
 			if f, ok := fares[l.Class]; ok && f < best {
 				best, found = f, true
 			}

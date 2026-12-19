@@ -127,6 +127,13 @@ type Controller struct {
 	// called before the inventory lock is taken. The peer is the link the
 	// request arrived on, nil for the carrier's own sales.
 	Value func(p *pnr.PNR, asked []*pnr.Segment, peer *gateway.Peer) (float64, bool)
+	// Adjust, when set, is the carrier's own lean on a ladder the
+	// optimiser made: a standing instruction of its analysts, such as to
+	// hold back more seats on a route or to sell nothing under a class.
+	// It is given each ladder the controller makes and returns the one
+	// to sell under, which it must keep nested. It is called outside the
+	// inventory's lock.
+	Adjust func(carrier, flightNum, wireDate, board, compartment string, levels []Level) []Level
 }
 
 // Levels is the ladder for a cabin now, or nil when the flight or the
@@ -143,7 +150,15 @@ func (c *Controller) Levels(carrier, flightNum, wireDate, board, compartment str
 	if !ok || seats <= 0 {
 		return nil
 	}
-	return EMSRb(c.limit(carrier, flightNum, wireDate, board, compartment, seats), c.Forecast(carrier, flightNum, wireDate, board, compartment, seats))
+	return c.adjusted(carrier, flightNum, wireDate, board, compartment,
+		EMSRb(c.limit(carrier, flightNum, wireDate, board, compartment, seats), c.Forecast(carrier, flightNum, wireDate, board, compartment, seats)))
+}
+
+func (c *Controller) adjusted(carrier, flightNum, wireDate, board, compartment string, levels []Level) []Level {
+	if c.Adjust == nil || len(levels) == 0 {
+		return levels
+	}
+	return c.Adjust(carrier, flightNum, wireDate, board, compartment, levels)
 }
 
 // limit is the bookings a cabin may hold: its seats, or what revenue
