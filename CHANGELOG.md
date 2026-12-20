@@ -5,6 +5,28 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
+## v0.1.115 — A console that shows a message as what it is
+- The console explained each Type B message with the reservation
+  grammar, apart from availability. A movement message or a baggage
+  message that the gateway had decoded and applied read "AIRIMP unknown",
+  with a warning for each of its lines. The console now uses the codec of
+  the message's family, in the order that the gateway tries them:
+  schedule, movement, datalink, name list, departure control, baggage. A
+  test explains the published example of each family. A message that its
+  codec cannot read is shown with the codec's complaint and each line as
+  it arrived.
+- The booking form listed the 10 flights of the simulated carriers on
+  every node. A carrier's node in a wholesky world offered BA0175 from
+  LHR to JFK, which that world does not fly. With no simulated carriers
+  the form now lists the flights that the node holds availability for,
+  and it takes a flight that the operator types.
+- `transport.LinkPressure` reads the outbound queues of the process: how
+  many links there are, how many frames wait on the fullest, and how
+  many sends were refused. A relay cannot slow what it relays. A program
+  that makes the traffic can: wholesky at 360 times real time sent more
+  than its links carried, and 33,929 messages went to the dead letter
+  queue with nothing to tell the simulator to wait.
+
 ## v0.1.114 — A message costs the same at any bound
 - The in-memory store at its bound on messages copied the id of every
   message it kept at each write, and sorted them all when 2 writers' ids

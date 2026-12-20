@@ -67,6 +67,45 @@ type Outbox struct {
 	congested atomic.Bool
 }
 
+// Pressure is how full this process's links are: the outbound queues that
+// its outboxes hold. It is for a program that makes the traffic and can
+// make less of it. A relay cannot slow what it relays, and its full
+// queue refuses a frame. A program that feeds many gateways in one
+// process -- a simulator, a load generator -- reads Pressure and slows
+// before a queue is full, and Refused tells it what it did not prevent.
+type Pressure struct {
+	// Links is how many outboxes have a writer running.
+	Links int
+	// Deepest is the number of frames that wait on the fullest link, Size
+	// the frames that link's queue holds, and Peer its label.
+	Deepest int
+	Size    int
+	Peer    string
+	// Refused counts the sends that ended with ErrCongested since the
+	// process began.
+	Refused uint64
+}
+
+var (
+	// live is every outbox whose writer runs.
+	live    sync.Map
+	refused atomic.Uint64
+)
+
+// LinkPressure reads the outboxes of this process.
+func LinkPressure() Pressure {
+	p := Pressure{Refused: refused.Load()}
+	live.Range(func(k, _ any) bool {
+		o := k.(*Outbox)
+		p.Links++
+		if d := len(o.q); d > p.Deepest || p.Size == 0 {
+			p.Deepest, p.Size, p.Peer = d, cap(o.q), o.Peer
+		}
+		return true
+	})
+	return p
+}
+
 // NewOutbox starts the writer. write puts one frame on the wire, deadline
 // included; when it fails, the outbox closes and onFail runs once, which
 // is where the owner closes the connection so its reader ends too.
@@ -75,6 +114,7 @@ func NewOutbox(depth int, write func(raw []byte) error, onFail func(err error)) 
 		depth = OutboxDepth
 	}
 	o := &Outbox{write: write, q: make(chan []byte, depth), stop: make(chan struct{})}
+	live.Store(o, struct{}{})
 	go func() {
 		for {
 			select {
@@ -111,6 +151,7 @@ func (o *Outbox) fail(err error) {
 		o.err = err
 		o.mu.Unlock()
 		close(o.stop)
+		live.Delete(o)
 	})
 }
 
@@ -126,6 +167,7 @@ func (o *Outbox) Send(raw []byte) error {
 		case o.q <- raw:
 			return nil
 		default:
+			refused.Add(1)
 			metrics.Counter("jetway_outbox_congested_total", "sends refused because the peer stopped reading",
 				metrics.Labels{"peer": o.Peer})
 			return ErrCongested
@@ -140,6 +182,7 @@ func (o *Outbox) Send(raw []byte) error {
 		return o.closedErr()
 	case <-timer.C:
 		o.congested.Store(true)
+		refused.Add(1)
 		metrics.Counter("jetway_outbox_congested_total", "sends refused because the peer stopped reading",
 			metrics.Labels{"peer": o.Peer})
 		return ErrCongested

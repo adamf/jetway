@@ -142,6 +142,17 @@ the event skeleton, or removes both. Neither is implemented. See
 directions with raw bytes and decoded structure, records with their
 itineraries and event history, and a booking form.
 
+The console decodes a Type B message with the codec of its family, in the
+order that the gateway tries them: schedule, movement, datalink, name list,
+departure control, baggage, availability, and then the reservation grammar.
+A message that its codec cannot read is shown with the codec's complaint
+and each line as it arrived.
+
+The booking form lists the flights that the node holds availability for.
+It also takes a flight that the operator types, as `BA0175 LHR JFK`, and
+the gateway asks the carrier for it. With the simulated carriers running,
+the form lists their schedule.
+
 It has no authentication. Do not expose it beyond a trusted network.
 
 ## Tracing

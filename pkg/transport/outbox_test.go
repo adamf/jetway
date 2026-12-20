@@ -127,3 +127,52 @@ func TestOutboxNoWaitRefusesAFullQueueAtOnce(t *testing.T) {
 	}
 	close(release)
 }
+
+// A program that makes the traffic reads how full the links are, and
+// slows before a queue refuses a frame. wholesky flew a day at 360 times
+// real time: its carriers sent more than the links carried, 33,929
+// messages went to the dead letter queue, and nothing told the simulator
+// to wait. The figures here are counted by hand from the sends.
+func TestLinkPressureSaysHowFullTheLinksAre(t *testing.T) {
+	before := LinkPressure()
+	release := make(chan struct{})
+	taken := make(chan struct{}, 16)
+	o := NewOutbox(8, func(raw []byte) error { taken <- struct{}{}; <-release; return nil }, func(error) {})
+	o.Peer, o.NoWait = "the full one", true
+	// The writer takes 1 frame and waits in the write; 8 more fill the queue.
+	if err := o.Send([]byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	<-taken
+	quiet := NewOutbox(8, func(raw []byte) error { return nil }, func(error) {})
+	quiet.Peer = "the quiet one"
+	for i := 0; i < 6; i++ {
+		if err := o.Send([]byte("x")); err != nil {
+			t.Fatalf("send %d: %v", i, err)
+		}
+	}
+	p := LinkPressure()
+	if p.Links != before.Links+2 {
+		t.Errorf("%d links, want the %d before and these 2", p.Links, before.Links)
+	}
+	if p.Deepest != 6 || p.Size != 8 || p.Peer != "the full one" {
+		t.Errorf("the fullest link has %d of %d waiting to %q, want 6 of 8 to the full one", p.Deepest, p.Size, p.Peer)
+	}
+	if p.Refused != before.Refused {
+		t.Errorf("%d sends refused, and none was", p.Refused-before.Refused)
+	}
+	// 2 more fill it, and the next 3 are refused.
+	for i := 0; i < 5; i++ {
+		o.Send([]byte("x")) //nolint:errcheck
+	}
+	p = LinkPressure()
+	if p.Deepest != 8 || p.Refused != before.Refused+3 {
+		t.Errorf("a full queue of 8 and 3 sends refused: %d waiting, %d refused", p.Deepest, p.Refused-before.Refused)
+	}
+	close(release)
+	o.Close()
+	quiet.Close()
+	if p = LinkPressure(); p.Links != before.Links {
+		t.Errorf("%d links after the 2 were closed, want the %d before", p.Links, before.Links)
+	}
+}

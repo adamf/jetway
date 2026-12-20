@@ -80,6 +80,11 @@ func explainTypeB(raw []byte, e *Explained) *Explained {
 		})
 	}
 
+	// The families that are not about a booking, in the order the gateway
+	// tries them (explain_families.go).
+	if explainFamily(tb.Text, e) {
+		return e
+	}
 	if avs.IsAvailability(tb.Text) {
 		return explainAVS(tb.Text, e)
 	}

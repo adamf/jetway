@@ -14,6 +14,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -337,12 +338,96 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// flights lists what the booking form offers. With the simulated fleet
+// running, that is the fleet's schedule. On a node with partners it is
+// the flights that the node holds availability for: what a partner has
+// said is on sale, which is all that a gateway knows of another
+// carrier's schedule. The form takes any other flight that the operator
+// types, and the gateway asks the carrier for it.
 func (s *Server) flights(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{
-		"flights":      demo.Flights(),
-		"classes":      demo.BookingClasses,
-		"default_date": demo.DefaultDate().Format("02Jan"),
-	})
+	if s.Fleet != nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"flights":      demo.Flights(),
+			"classes":      demo.BookingClasses,
+			"default_date": demo.DefaultDate().Format("02Jan"),
+			"source":       "the simulated fleet's schedule",
+		})
+		return
+	}
+	flights, classes := heldFlights(s.Gateway)
+	out := map[string]any{"flights": flights, "classes": classes,
+		"source": "the flights that this node holds availability for"}
+	if len(flights) > 0 {
+		out["default_date"] = flights[0].Date
+	} else {
+		out["default_date"] = strings.ToUpper(time.Now().UTC().Format("02Jan"))
+		out["note"] = "This node holds no availability from a partner, so it has no flight to list. Type a flight as BA0175 LHR JFK: the carrier is asked for it."
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// heldFlight is a flight that the availability cache has a belief about.
+type heldFlight struct {
+	Carrier   string   `json:"carrier"`
+	FlightNum string   `json:"flight_num"`
+	Board     string   `json:"board"`
+	Off       string   `json:"off"`
+	Depart    string   `json:"depart"`
+	Arrive    string   `json:"arrive"`
+	Classes   []string `json:"classes"`
+	// Date is the departure date as the wire writes it, DDMMM.
+	Date string `json:"date"`
+}
+
+// heldFlights is each flight and date in the gateway's availability
+// cache, in the order of carrier, number, date and board, with the
+// classes held for it, and the classes held for any of them.
+func heldFlights(g *gateway.Gateway) ([]heldFlight, []string) {
+	flights, classes := []heldFlight{}, []string{}
+	if g == nil || g.Avail == nil {
+		return flights, classes
+	}
+	byKey := map[string]int{}
+	seen := map[string]bool{}
+	var iso []string
+	for _, e := range g.Avail.Snapshot() {
+		k := e.Key
+		id := k.Carrier + "/" + k.FlightNum + "/" + k.Date + "/" + k.Board + "/" + k.Off
+		i, ok := byKey[id]
+		if !ok {
+			date := k.Date
+			if t, err := time.Parse("2006-01-02", k.Date); err == nil {
+				date = strings.ToUpper(t.Format("02Jan"))
+			}
+			i = len(flights)
+			byKey[id] = i
+			flights = append(flights, heldFlight{Carrier: k.Carrier, FlightNum: k.FlightNum, Board: k.Board, Off: k.Off, Classes: []string{}, Date: date})
+			iso = append(iso, id)
+		}
+		has := false
+		for _, c := range flights[i].Classes {
+			has = has || c == k.Class
+		}
+		if !has {
+			flights[i].Classes = append(flights[i].Classes, k.Class)
+		}
+		if !seen[k.Class] {
+			seen[k.Class] = true
+			classes = append(classes, k.Class)
+		}
+	}
+	order := make([]int, len(flights))
+	for i := range order {
+		order[i] = i
+	}
+	sort.Slice(order, func(a, b int) bool { return iso[order[a]] < iso[order[b]] })
+	sorted := make([]heldFlight, len(flights))
+	for n, i := range order {
+		sort.Strings(flights[i].Classes)
+		sorted[n] = flights[i]
+	}
+	sort.Strings(classes)
+	return sorted, classes
 }
 
 // journeys lists the itineraries the demo schedule can sell, interline first.
