@@ -5,6 +5,14 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
+## v0.1.116 — OpenTelemetry 1.47
+- OpenTelemetry is at 1.47.0, from 1.46.0. Versions before it do not
+  hold an attribute value to `AttributeValueLengthLimit` when the value
+  is made of the replacement character (GHSA advisories on
+  `go.opentelemetry.io/otel/sdk` and `go.opentelemetry.io/otel/trace`).
+  The gateway sets its own span attributes, and tracing is off unless
+  the configuration names a collector.
+
 ## v0.1.115 — A console that shows a message as what it is
 - The console explained each Type B message with the reservation
   grammar, apart from availability. A movement message or a baggage
