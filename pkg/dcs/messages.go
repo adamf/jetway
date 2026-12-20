@@ -163,12 +163,20 @@ func paginate(kind Kind, header string, blocks []block) []string {
 			flush(false)
 		}
 		enter(b)
-		for _, ln := range b.body {
-			if len(cur)+1 > linesPerPart-1 {
+		// An item is a line and the lines that it folds onto, which begin
+		// with a space. A part ends between 2 items: one that began with
+		// a fold had no item to add it to.
+		for i := 0; i < len(b.body); {
+			n := 1
+			for i+n < len(b.body) && strings.HasPrefix(b.body[i+n], " ") {
+				n++
+			}
+			if len(cur)+n > linesPerPart-1 {
 				flush(false)
 				enter(b)
 			}
-			cur = append(cur, ln)
+			cur = append(cur, b.body[i:i+n]...)
+			i += n
 		}
 	}
 	flush(true)

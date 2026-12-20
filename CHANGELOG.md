@@ -5,6 +5,14 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
+## v0.1.118 — A part does not begin with a folded line
+- A departure control list that ran to several parts could end a part
+  between a name item and the line that it folds onto. The next part
+  then began with the fold, and the parser, which reads a fold since
+  v0.1.117, had no name to add it to. wholesky's switch sent 132 such
+  parts to the dead letter queue in a morning. The paginator now ends a
+  part between 2 items.
+
 ## v0.1.117 — A bag office's file is filed, and a folded name is read back
 - The gateway sent each baggage tracing file (AHL, OHD, FWD) to the dead
   letter queue. `pkg/baggage` has the codec, and the gateway did not ask

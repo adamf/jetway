@@ -1,6 +1,7 @@
 package dcs
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -347,5 +348,46 @@ func TestAFoldedNameItemIsReadBack(t *testing.T) {
 	back, err := ParseETL(parts[0])
 	if err != nil || len(back.Groups[0].Names) != 1 || len(back.Groups[0].Names[0].Elements) != 3 {
 		t.Errorf("the builder's part read back: %v, %+v", err, back)
+	}
+}
+
+// A part ends between 2 name items, and never between a name item and
+// its fold: a part that began with a folded line was refused by the
+// parser, which had no name to add it to. wholesky's switch sent 132
+// such parts of ticket lists to the dead letter queue in a morning.
+func TestAPartDoesNotBeginWithAFoldedLine(t *testing.T) {
+	// 1 boarded passenger whose item is 1 line, and 60 whose names are
+	// long enough to fold: 121 lines, which is 3 parts. The 1 line puts
+	// the end of a part of 46 lines in the middle of an item.
+	f := &Flight{Flight: "WN0264", Date: "26NOV", Board: "PHX", Dest: "STL"}
+	f.Passengers = append(f.Passengers, &Passenger{Surname: "LEE", Given: "BOMR", Locator: "AAAAAA", Ticket: "175-2000223799C1", Seat: "31A", Status: StatusBoarded})
+	for i := 0; i < 60; i++ {
+		f.Passengers = append(f.Passengers, &Passenger{Surname: "CUNNINGHAM", Given: "ELIZABETHMS", Locator: "7M5GEZ",
+			Ticket: fmt.Sprintf("175-20002237%02dC1", i), Seat: fmt.Sprintf("%dD", 1+i%30), Status: StatusBoarded})
+	}
+	parts := BuildETL(f)
+	if len(parts) < 3 {
+		t.Fatalf("%d parts for 120 lines, want 3 or more", len(parts))
+	}
+	names := 0
+	for i, p := range parts {
+		if n := len(strings.Split(p, "\n")); n > 50 {
+			t.Errorf("part %d has %d lines, more than the 50 of a part", i+1, n)
+		}
+		m, err := ParseETL(p)
+		if err != nil {
+			t.Fatalf("part %d is not read back: %v\n%s", i+1, err, p)
+		}
+		for _, g := range m.Groups {
+			for _, n := range g.Names {
+				names++
+				if len(n.Elements) != 3 || !strings.HasPrefix(n.Elements[2], ".S/") {
+					t.Errorf("part %d has a passenger with no seat: %+v", i+1, n)
+				}
+			}
+		}
+	}
+	if names != 61 {
+		t.Errorf("the parts carry %d passengers, want 61", names)
 	}
 }
