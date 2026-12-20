@@ -318,3 +318,69 @@ func TestSwitchRelaysAFTNByIndicator(t *testing.T) {
 		t.Errorf("BA's indicator at Paris should route to BA: %v", p)
 	}
 }
+
+// tracer is a Ground that also runs a bag office.
+type tracer struct {
+	recorder
+	files []*baggage.TracingFile
+}
+
+func (r *tracer) Tracing(ctx context.Context, f *baggage.TracingFile, o typeb.Address) error {
+	r.files = append(r.files, f)
+	r.origins = append(r.origins, o.String())
+	return nil
+}
+
+// A bag office's tracing file is about a bag. The gateway has the codec
+// for it, and sent each one to the dead letter queue as a reservations
+// message that named no record: wholesky's carriers wrote 11,900 such
+// lines to the log in the evening bank of one day. A file is now
+// classified and filed, and a Ground that runs a bag office is handed
+// it. The file here is the one that wholesky's arrival station sent.
+func TestATracingFileIsFiledAndHandedToTheBagOffice(t *testing.T) {
+	ahl := strings.Join([]string{"AHL CLTAA09324", ".V/CLTAA", ".NM/BURNS", ".TN/0380022564001", ".CT/BK22", ".RT/PBI/CLT",
+		".FD/AA3004/26NOV", ".TX/PAX ARRIVED WITHOUT BAG SHORT SHIPPED EX PBI", "ENDAHL"}, "\n")
+	ctx := context.Background()
+
+	// A node whose Ground has no bag office files the file.
+	gw, rec := carrierNode(t)
+	res, err := gw.Ingest(ctx, "net", tty("DFWLLAA", "CLTLLAA", ahl))
+	if err != nil {
+		t.Fatalf("AHL: %v", err)
+	}
+	if res.Status != store.StatusApplied {
+		t.Errorf("a tracing file's status is %s, want applied", res.Status)
+	}
+	if msg, _ := gw.Store.GetMessage(ctx, res.MessageID); msg == nil || msg.Kind != "AHL/CLTAA09324" {
+		t.Errorf("the file is filed under the wrong kind: %+v", msg)
+	}
+	if len(rec.bags)+len(rec.lists)+len(rec.deps) != 0 {
+		t.Errorf("a tracing file was handed over as another family: %+v", rec)
+	}
+
+	// A node with a bag office is handed it, as its codec read it.
+	gw, _ = carrierNode(t)
+	office := &tracer{}
+	gw.Ground = office
+	if res, err = gw.Ingest(ctx, "net", tty("DFWLLAA", "CLTLLAA", ahl)); err != nil || res.Status != store.StatusApplied {
+		t.Fatalf("AHL to a bag office: %v, %+v", err, res)
+	}
+	if len(office.files) != 1 {
+		t.Fatalf("the bag office was handed %d files, want 1", len(office.files))
+	}
+	f := office.files[0]
+	if f.Kind != baggage.KindAHL || f.Reference != "CLTAA09324" || f.Station != "CLT" || f.Carrier != "AA" || f.Surname != "BURNS" ||
+		len(f.Tags) != 1 || f.Tags[0].Number != "0380022564" || office.origins[0] != "CLTLLAA" {
+		t.Errorf("the file as the bag office has it: %+v from %v", f, office.origins)
+	}
+
+	// A file that the codec cannot read is kept, with the complaint.
+	gw, _ = carrierNode(t)
+	res, err = gw.Ingest(ctx, "net", tty("DFWLLAA", "CLTLLAA", "AHL X\n.NM/A"))
+	if err != nil {
+		t.Fatalf("an unreadable AHL: %v", err)
+	}
+	if msg, _ := gw.Store.GetMessage(ctx, res.MessageID); msg == nil || msg.Kind != "AHL" || msg.Status == store.StatusApplied {
+		t.Errorf("an unreadable file: %+v", msg)
+	}
+}

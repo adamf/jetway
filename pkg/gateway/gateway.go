@@ -731,6 +731,19 @@ func (g *Gateway) process(ctx context.Context, peer *Peer, msg *store.Message, r
 			return g.Ground.Baggage(ctx, dec.Baggage, origin)
 		})
 	}
+	// A bag office's tracing file. Only a Ground that runs a bag office
+	// hears it; for anyone else the file is filed like other ground text.
+	if dec.Tracing != nil {
+		if r, ok := g.Ground.(TracingReceiver); ok && g.Ground != nil {
+			return g.toGround(ctx, msg, res, "tracing", func() error {
+				return r.Tracing(ctx, dec.Tracing, origin)
+			})
+		}
+		msg.Status = store.StatusApplied
+		res.Status = store.StatusApplied
+		g.trace(msg.ID, "tracing", "tracing file filed")
+		return nil
+	}
 	if dec.Departure != nil {
 		return g.toGround(ctx, msg, res, "departure", func() error {
 			return g.Ground.Departure(ctx, dec.Departure, origin)

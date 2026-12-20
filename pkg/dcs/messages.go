@@ -371,6 +371,12 @@ func ParsePFS(text string) (*PFS, error) {
 		case t == "NIL":
 		case isCategory(t):
 			cat = t
+		case pnl.IsContinuation(t):
+			// The name item above, folded onto a line of its own.
+			if g == nil || len(g.Items) == 0 {
+				return nil, fmt.Errorf("dcs: PFS continuation %q before any name", t)
+			}
+			pnl.Continue(&g.Items[len(g.Items)-1].Name, t)
 		default:
 			if g == nil {
 				return nil, fmt.Errorf("dcs: PFS name %q before any destination", t)
@@ -892,6 +898,12 @@ func ParseETL(text string) (*ETL, error) {
 				m.Groups = append(m.Groups, *g)
 			}
 			g = &ETLGroup{Dest: strings.TrimPrefix(t, "-")}
+		case pnl.IsContinuation(t):
+			// The name item above, folded onto a line of its own.
+			if g == nil || len(g.Names) == 0 {
+				return nil, fmt.Errorf("dcs: ETL continuation %q before any name", t)
+			}
+			pnl.Continue(&g.Names[len(g.Names)-1], t)
 		default:
 			if g == nil {
 				return nil, fmt.Errorf("dcs: ETL name %q before any destination", t)

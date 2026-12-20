@@ -50,6 +50,15 @@ type ATFMReceiver interface {
 	ATFM(ctx context.Context, m *atfm.Message, envelope *aftn.Message) error
 }
 
+// TracingReceiver is the optional half of Ground a bag office adds to
+// hear the tracing files: a bag that did not arrive (AHL), a bag on hand
+// that nobody claimed (OHD), and a bag forwarded to its passenger (FWD).
+// A Ground that does not implement it has the files filed and nothing
+// more.
+type TracingReceiver interface {
+	Tracing(ctx context.Context, f *baggage.TracingFile, origin typeb.Address) error
+}
+
 // GroundFuncs adapts three functions to Ground, for embedders that only care
 // about some of the traffic. A nil function files the message and does
 // nothing, which is the gateway's default.
@@ -60,6 +69,15 @@ type GroundFuncs struct {
 	OnDatalink  func(ctx context.Context, m *acars.Message, origin typeb.Address) error
 	OnATS       func(ctx context.Context, m *ats.Message, envelope *aftn.Message) error
 	OnATFM      func(ctx context.Context, m *atfm.Message, envelope *aftn.Message) error
+	OnTracing   func(ctx context.Context, f *baggage.TracingFile, origin typeb.Address) error
+}
+
+// Tracing implements TracingReceiver.
+func (g GroundFuncs) Tracing(ctx context.Context, f *baggage.TracingFile, origin typeb.Address) error {
+	if g.OnTracing == nil {
+		return nil
+	}
+	return g.OnTracing(ctx, f, origin)
 }
 
 // ATFM implements ATFMReceiver.

@@ -142,6 +142,26 @@ func NameLine(n Name) string { return nameLine(n) }
 // exported for the messages that borrow the PNL name form.
 func ParseName(t string) (Name, error) { return parseName(strings.TrimSpace(t)) }
 
+// IsContinuation reports whether a line continues the name item above
+// it: more given names, or more elements, folded onto their own line.
+func IsContinuation(line string) bool {
+	t := strings.TrimSpace(line)
+	return strings.HasPrefix(t, ".") || strings.HasPrefix(t, "/")
+}
+
+// Continue adds what a continuation line carries to the name item that
+// it continues. It is exported for the messages that borrow the PNL name
+// form: what NameLines folds, they read back with this.
+func Continue(last *Name, line string) {
+	t := strings.TrimSpace(line)
+	if strings.HasPrefix(t, "/") {
+		more, rest, _ := strings.Cut(t, " ")
+		last.Givens = append(last.Givens, strings.Split(strings.TrimPrefix(more, "/"), "/")...)
+		t = strings.TrimSpace(rest)
+	}
+	last.Elements = append(last.Elements, splitElements(t)...)
+}
+
 // maxNameLine is the longest a name item's line may run: a Type B text
 // line is 64 characters, and the transmission systems count from 1.
 const maxNameLine = 63
@@ -357,12 +377,7 @@ func Parse(text string) (*Message, error) {
 			default:
 				return nil, fmt.Errorf("pnl: continuation %q before any name", t)
 			}
-			if strings.HasPrefix(t, "/") {
-				more, rest, _ := strings.Cut(t, " ")
-				last.Givens = append(last.Givens, strings.Split(strings.TrimPrefix(more, "/"), "/")...)
-				t = strings.TrimSpace(rest)
-			}
-			last.Elements = append(last.Elements, splitElements(t)...)
+			Continue(last, t)
 		case strings.HasPrefix(t, "-"):
 			closeGroup()
 			ng, err := parseGroupHead(t)

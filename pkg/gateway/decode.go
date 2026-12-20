@@ -68,6 +68,9 @@ type decoded struct {
 	// Baggage is set when the message is a BSM or BPM: about a bag, not a
 	// booking.
 	Baggage *baggage.Message
+	// Tracing is set when the message is a bag office's file -- AHL, OHD,
+	// FWD: about a bag that went astray, not a booking.
+	Tracing *baggage.TracingFile
 	// Departure is set when the message is departure control output -- PFS,
 	// PTM, PSM, ETL, LDM, CPM: about a flight that has closed, not a booking.
 	Departure *dcs.Message
@@ -489,6 +492,25 @@ func (g *Gateway) decodeTypeB(peer *Peer, raw []byte) (*decoded, error) {
 		if bm.Outbound != nil {
 			d.Kind += "/" + bm.Outbound.Flight
 		}
+		return d, nil
+	}
+
+	// A bag office's tracing file is about a bag that went astray. It
+	// names a passenger and a tag and no record, so the booking grammar
+	// refused it for the record it never had.
+	if baggage.IsTracing(tb.Text) {
+		tf, err := baggage.ParseTracing(tb.Text)
+		if err != nil {
+			d.Kind = firstWord(tb.Text)
+			d.Diagnostics = append(d.Diagnostics, store.Diagnostic{
+				Layer: "baggage", Severity: "warn", Code: "unreadable_tracing_file",
+				Detail: err.Error(),
+			})
+			d.Unreadable = err.Error()
+			return d, nil
+		}
+		d.Tracing = tf
+		d.Kind = string(tf.Kind) + "/" + tf.Reference
 		return d, nil
 	}
 

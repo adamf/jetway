@@ -41,6 +41,8 @@ func explainFamily(text string, e *Explained) bool {
 		explainDeparture(text, e)
 	case baggage.IsBaggage(text):
 		explainBaggage(text, e)
+	case baggage.IsTracing(text):
+		explainTracing(text, e)
 	default:
 		return false
 	}
@@ -225,6 +227,49 @@ func explainBaggage(text string, e *Explained) {
 		e.Parts = append(e.Parts, p)
 	}
 	for _, el := range m.Elements {
+		e.Parts = append(e.Parts, Part{Kind: "element", Wire: el, Note: "kept as it came"})
+	}
+}
+
+func explainTracing(text string, e *Explained) {
+	first := strings.Fields(textLines(text)[0])[0]
+	e.Format = "Type B / " + first
+	f, err := baggage.ParseTracing(text)
+	if err != nil {
+		unreadable(e, "baggage", "unreadable_tracing_file", text, err)
+		return
+	}
+	what := map[baggage.Kind]string{baggage.KindAHL: "a bag that did not arrive", baggage.KindOHD: "a bag on hand that nobody claimed", baggage.KindFWD: "a bag forwarded to its passenger"}[f.Kind]
+	e.Summary = fmt.Sprintf("%s %s: %s, at %s for %s", f.Kind, f.Reference, what, f.Station, f.Carrier)
+	head := Part{Kind: "file", Wire: string(f.Kind) + " " + f.Reference}
+	head.Fields = put(head.Fields, "Reference", f.Reference, "the station, the carrier and a serial")
+	head.Fields = put(head.Fields, "Station", f.Station, "the office that holds the file")
+	head.Fields = put(head.Fields, "Carrier", f.Carrier, "")
+	head.Fields = put(head.Fields, "Matches", f.Matches, "the file that this one answers")
+	head.Fields = put(head.Fields, "Forward to", f.ForwardTo, "")
+	e.Parts = append(e.Parts, head)
+	for _, t := range f.Tags {
+		e.Parts = append(e.Parts, Part{Kind: "tags", Wire: "bag tags", Fields: []Field{
+			{Name: "First tag", Value: t.Number, Note: "the 10-digit licence plate"},
+			{Name: "Tags", Value: fmt.Sprint(max(t.Count, 1))}}})
+	}
+	bag := Part{Kind: "bag", Wire: "the bag and its passenger"}
+	bag.Fields = put(bag.Fields, "Surname", f.Surname, "")
+	bag.Fields = put(bag.Fields, "Given", strings.Join(f.Givens, ", "), "")
+	bag.Fields = put(bag.Fields, "Colour and type", f.ColourType, "the IATA colour and type codes")
+	bag.Fields = put(bag.Fields, "Routing", strings.Join(f.Routing, " "), "")
+	bag.Fields = put(bag.Fields, "Contact", f.Contact, "")
+	bag.Fields = put(bag.Fields, "Text", f.Text, "")
+	if len(bag.Fields) > 0 {
+		e.Parts = append(e.Parts, bag)
+	}
+	for _, l := range f.Flights {
+		p := Part{Kind: "flight", Wire: l.Flight + "/" + l.Date}
+		p.Fields = put(p.Fields, "Flight", l.Flight, "")
+		p.Fields = put(p.Fields, "Date", l.Date, "DDMMM")
+		e.Parts = append(e.Parts, p)
+	}
+	for _, el := range f.Elements {
 		e.Parts = append(e.Parts, Part{Kind: "element", Wire: el, Note: "kept as it came"})
 	}
 }

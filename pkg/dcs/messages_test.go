@@ -298,3 +298,54 @@ func TestParseDispatchesOnKind(t *testing.T) {
 		t.Error("a PNL is not departure control output")
 	}
 }
+
+// A name item that is longer than a Type B line is folded: its last
+// elements go on a line of their own. The ticket list and the final
+// sales message are written with that fold, and neither was read with
+// it: the folded line was taken for a name, and the whole part was
+// refused. The part here is one that wholesky's switch sent to the dead
+// letter queue on 20 December 2026.
+func TestAFoldedNameItemIsReadBack(t *testing.T) {
+	part := strings.Join([]string{"ETL", "WN2443/26NOV DEN PART3", "-DAL",
+		"1MARQUEZ/JASONMR .L/HMMEBG .R/TKNE 175-2000223733C1 .S/18C",
+		"1CUNNINGHAM/ELIZABETHMS .L/7M5GEZ .R/TKNE 175-2000223757C1",
+		" .S/27D", "ENDPART3"}, "\n")
+	m, err := ParseETL(part)
+	if err != nil {
+		t.Fatalf("the part as it was sent: %v", err)
+	}
+	if len(m.Groups) != 1 || len(m.Groups[0].Names) != 2 {
+		t.Fatalf("2 passengers to DAL: %+v", m.Groups)
+	}
+	n := m.Groups[0].Names[1]
+	if n.Surname != "CUNNINGHAM" || strings.Join(n.Elements, " ") != ".L/7M5GEZ .R/TKNE 175-2000223757C1 .S/27D" {
+		t.Errorf("the folded item: %+v", n)
+	}
+	// A fold before any name is not a name item.
+	if _, err := ParseETL("ETL\nWN2443/26NOV DEN PART3\n-DAL\n .S/27D\nENDPART3"); err == nil {
+		t.Error("a fold with no name above it was read")
+	}
+
+	// The final sales message folds the same way.
+	pfs, err := ParsePFS(strings.Join([]string{"PFS", "WN2443/26NOV DEN PART1", "-DAL", "NOSHO",
+		"1CUNNINGHAM/ELIZABETHMS .L/7M5GEZ .R/TKNE 175-2000223757C1", " .S/27D", "ENDPFS"}, "\n"))
+	if err != nil {
+		t.Fatalf("a final sales message with a folded item: %v", err)
+	}
+	if it := pfs.Groups[0].Items; len(it) != 1 || len(it[0].Name.Elements) != 3 || it[0].Name.Elements[2] != ".S/27D" {
+		t.Errorf("the folded item of the final sales message: %+v", it)
+	}
+
+	// What the builder writes, the parser reads: a boarded passenger with
+	// a name long enough to fold.
+	f := &Flight{Flight: "WN2443", Date: "26NOV", Board: "DEN", Dest: "DAL", Passengers: []*Passenger{
+		{Surname: "CUNNINGHAM", Given: "ELIZABETHMS", Locator: "7M5GEZ", Ticket: "175-2000223757C1", Seat: "27D", Status: StatusBoarded}}}
+	parts := BuildETL(f)
+	if len(parts) != 1 || !strings.Contains(parts[0], "\n .S/27D\n") {
+		t.Fatalf("the builder's part, which folds the seat: %q", parts)
+	}
+	back, err := ParseETL(parts[0])
+	if err != nil || len(back.Groups[0].Names) != 1 || len(back.Groups[0].Names[0].Elements) != 3 {
+		t.Errorf("the builder's part read back: %v, %+v", err, back)
+	}
+}

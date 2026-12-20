@@ -5,6 +5,21 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
+## v0.1.117 — A bag office's file is filed, and a folded name is read back
+- The gateway sent each baggage tracing file (AHL, OHD, FWD) to the dead
+  letter queue. `pkg/baggage` has the codec, and the gateway did not ask
+  it: the file went to the reservation grammar, which refused it for
+  naming no record. wholesky's carriers wrote 11,900 such lines to the
+  log in the evening bank of 1 day. The gateway now classifies a tracing
+  file and files it. A `Ground` that implements `TracingReceiver` is
+  handed it, and `GroundFuncs` has `OnTracing`. The console explains it.
+- `dcs.ParseETL` and `dcs.ParsePFS` refused a part that `BuildETL` and
+  `BuildPFS` had written. A name item longer than a Type B line is
+  folded, and the 2 parsers read the folded line as a name. wholesky's
+  switch sent 25 ticket lists to the dead letter queue for it. They now
+  read the fold, with `pnl.IsContinuation` and `pnl.Continue`. A test
+  reads the part that the switch refused.
+
 ## v0.1.116 — OpenTelemetry 1.47
 - OpenTelemetry is at 1.47.0, from 1.46.0. Versions before it do not
   hold an attribute value to `AttributeValueLengthLimit` when the value
