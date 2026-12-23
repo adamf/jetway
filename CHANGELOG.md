@@ -5,6 +5,46 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
+## v0.1.120 — A forecast that an analyst may change, and a network programme for a whole schedule
+- `inventory.History` read a product that few shoppers look at as having
+  several times its demand. A caller that counts exposure in the
+  shoppers who looked reports nothing for a time frame in which nobody
+  looked, and the record took such a frame as not observed. The
+  forecast was then of the departures in which somebody looked.
+  wholesky's records of trips over 2 flights forecast 2.4 times what
+  they booked, against 1.08 for its records of flights. `History` has
+  `Complete`: a caller sets it to say that each departure's log is of
+  the whole booking window, and a frame with nothing exposed then counts
+  as a frame with no demand. Without it the reading is as before.
+- `inventory.Influence` is an analyst's change to what a record
+  forecasts, for one question: another reading of the record, or the
+  demand of a class in a time frame multiplied. `ControlsUnder` and
+  `ToComeUnder` take one, and the record is not changed. `ByFrame` is
+  the forecast frame by frame, for a caller that reads every frame of
+  many records. A record now keeps what it says by the method it was
+  read with, so 2 readings do not undo each other.
+- `inventory.Protection` is the demand still to come in order of what it
+  is worth. `For` gives the seats that EMSRb holds back from a request
+  of any value, where `Controls` gives them for the values of the
+  cabin's own classes. A passenger who connects has a value on a leg
+  that is not a class's: `NetworkValue` is the fare less the
+  displacement cost of the other legs, and `VirtualClass` is the value
+  class that a value falls in. The tests hold both against the slides
+  of Belobaba's lecture on origin-destination control (MIT
+  OpenCourseWare 16.75J, lecture 20, 2006): the 15 fares of its Nice to
+  Frankfurt leg in their 10 virtual classes, and the 12 answers of its
+  bid price example.
+- `inventory.DualPrices` prices the legs of a network that is too large
+  for the simplex of `NetworkBidPrices`: a carrier's whole day, at each
+  data collection point of its booking window. It descends on the dual
+  of the same deterministic programme, one leg's price at a time, and
+  `DualPricesFrom` starts from the prices of the step before. The
+  method is this package's own. Its tests hold it against the simplex:
+  within 1 part in 2,000 over 150 networks, within 1 part in 200 when a
+  network is priced 16 times in sequence, and exact on the examples
+  worked by hand. 950 legs and 13,700 products take 69 ms, and 2.5 ms from
+  the prices of the step before.
+
 ## v0.1.119 — An airline moves the passengers of a flight that it cancels
 - `pkg/irops` moved a booking at a distribution system only, and only to
   another flight over the same city pair. An airline that cancels a

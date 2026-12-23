@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"math"
+	"sort"
 )
 
 // A forecast learned from a flight's own departures.
@@ -81,6 +82,18 @@ type History struct {
 	// flight its own, so that its flights do not all try their closed
 	// classes again on the same day.
 	Salt uint64
+	// Complete says that each departure's log is of the whole booking
+	// window. A time frame in which a departure exposed nothing is then
+	// a frame in which nobody came, and it counts as a frame with no
+	// demand: the rates of that frame are multiplied by the share of
+	// the departures that exposed something in it. Without Complete
+	// such a frame is taken as not observed, and the rates are of the
+	// departures that did observe it. A caller that counts exposure in
+	// the shoppers who looked sets Complete, because a product that few
+	// shoppers look at has frames with none. Read as not observed,
+	// those frames multiply the product's forecast by the reciprocal of
+	// how often anybody looks.
+	Complete bool
 
 	index  map[string]int
 	n      int
@@ -91,7 +104,9 @@ type History struct {
 	// Seats booked by frame and class.
 	class []float32
 
-	est []frameEstimate // nil when the record has changed
+	// est is what the record says, by the method it was read with. It
+	// is emptied when the record changes.
+	est map[Method][]frameEstimate
 }
 
 // NewHistory makes an empty record for a cabin's classes, highest fare
@@ -281,15 +296,25 @@ type frameEstimate struct {
 	known []bool
 }
 
-func (h *History) estimates() []frameEstimate {
-	if h.est != nil {
-		return h.est
+func (h *History) estimates(method Method) []frameEstimate {
+	if est, ok := h.est[method]; ok {
+		return est
 	}
 	n := len(h.Classes)
 	states := n + 1
 	est := make([]frameEstimate, h.Frames)
 	for f := range est {
 		e := frameEstimate{demand: make([]float64, n), value: make([]float64, n), rate: make([]float64, n), known: make([]bool, n)}
+		// seen is the share of the departures that exposed anything in
+		// the frame, for a record whose logs are complete.
+		seen := 1.0
+		if h.Complete && h.weight > 0 {
+			var total float64
+			for s := 0; s < states; s++ {
+				total += float64(h.open[f*states+s])
+			}
+			seen = math.Min(1, total/h.weight)
+		}
 		// Class by class. A class is on sale under every strategy whose
 		// lowest class is it or one below it.
 		var onSale float64
@@ -297,14 +322,14 @@ func (h *History) estimates() []frameEstimate {
 			e.value[c] = math.NaN()
 			onSale += float64(h.open[f*states+c])
 			booked := float64(h.class[f*n+c])
-			switch h.Method {
+			switch method {
 			case SalesAsDemand:
 				if h.weight > 0 {
 					e.rate[c], e.known[c] = booked/h.weight, true
 				}
 			default:
 				if onSale >= trusted {
-					e.rate[c], e.known[c] = booked/onSale, true
+					e.rate[c], e.known[c] = booked/onSale*seen, true
 				}
 			}
 		}
@@ -343,8 +368,8 @@ func (h *History) estimates() []frameEstimate {
 				case b.booked > 0:
 					paid = b.revenue / b.booked
 				}
-				q = append(q, b.booked/b.open)
-				tr = append(tr, b.booked/b.open*paid)
+				q = append(q, b.booked/b.open*seen)
+				tr = append(tr, b.booked/b.open*seen*paid)
 				at = append(at, s)
 			}
 		}
@@ -354,7 +379,10 @@ func (h *History) estimates() []frameEstimate {
 		}
 		est[f] = e
 	}
-	h.est = est
+	if h.est == nil {
+		h.est = map[Method][]frameEstimate{}
+	}
+	h.est[method] = est
 	return est
 }
 
@@ -475,12 +503,12 @@ type Control struct {
 // view is one frame's classes as the optimiser sees them: the value of a
 // sale in each, the demand that comes with opening each, and the classes
 // not to open.
-func (h *History) view(e frameEstimate, fares []float64) (value, demand []float64, closed []bool) {
+func (h *History) view(e frameEstimate, fares []float64, method Method) (value, demand []float64, closed []bool) {
 	n := len(h.Classes)
 	value, demand, closed = make([]float64, n), make([]float64, n), make([]bool, n)
 	for c := 0; c < n; c++ {
 		value[c] = fares[c]
-		if h.Method != FareAdjusted {
+		if method != FareAdjusted {
 			if e.known[c] {
 				demand[c] = e.rate[c]
 			}
@@ -496,6 +524,44 @@ func (h *History) view(e frameEstimate, fares []float64) (value, demand []float6
 	return
 }
 
+// Influence is a change that an analyst makes to what a record
+// forecasts, for one question. It does not change the record. A revenue
+// management system calls it a user influence: the analyst knows of a
+// convention, a strike or a new rival that the flight's earlier
+// departures do not. The zero value changes nothing.
+type Influence struct {
+	// Method, when not nil, reads the record by that method in place of
+	// the History's own.
+	Method *Method
+	// Demand, when set, multiplies the demand that the record gives a
+	// class in a time frame. 1 leaves it, 1.3 says that 3 more
+	// travellers come for each 10, and 0 says that none comes. An answer
+	// that is negative or is not a number is taken as 1.
+	Demand func(frame int, class string) float64
+}
+
+func (in Influence) method(h *History) Method {
+	if in.Method != nil {
+		return *in.Method
+	}
+	return h.Method
+}
+
+// scale applies the influence to one frame's demand by class.
+func (in Influence) scale(h *History, frame int, demand []float64) {
+	if in.Demand == nil {
+		return
+	}
+	for c := range demand {
+		if demand[c] <= 0 {
+			continue
+		}
+		if m := in.Demand(frame, h.Classes[c]); m >= 0 && !math.IsNaN(m) && !math.IsInf(m, 0) {
+			demand[c] *= m
+		}
+	}
+}
+
 // Controls is how to sell each class from a time frame on, highest class
 // first. share is the part of that frame still to come, one at its start.
 // fare gives each class's fare, in the unit the revenue was recorded in.
@@ -506,6 +572,11 @@ func (h *History) view(e frameEstimate, fares []float64) (value, demand []float6
 // selling one more equals the ratio of the class's value to the pool's
 // mean value.
 func (h *History) Controls(frame int, share float64, fare func(class string) float64) []Control {
+	return h.ControlsUnder(Influence{}, frame, share, fare)
+}
+
+// ControlsUnder is Controls with an analyst's influence on the forecast.
+func (h *History) ControlsUnder(in Influence, frame int, share float64, fare func(class string) float64) []Control {
 	n := len(h.Classes)
 	out := make([]Control, n)
 	for c := range out {
@@ -523,13 +594,15 @@ func (h *History) Controls(frame int, share float64, fare func(class string) flo
 	if spread <= 0 {
 		spread = 1
 	}
-	est := h.estimates()
+	method := in.method(h)
+	est := h.estimates(method)
 	type increment struct{ demand, value float64 }
 	var pool []increment
 	var now []float64
 	var shut []bool
 	for f := frame; f < h.Frames; f++ {
-		value, demand, closed := h.view(est[f], fares)
+		value, demand, closed := h.view(est[f], fares, method)
+		in.scale(h, f, demand)
 		scale := 1.0
 		if f == frame {
 			now, shut, scale = value, closed, share
@@ -568,6 +641,11 @@ func (h *History) Controls(frame int, share float64, fare func(class string) flo
 // value of that demand, and its spread. share is the part of the frame
 // still to come.
 func (h *History) ToCome(frame int, share float64, fare func(class string) float64) []ClassDemand {
+	return h.ToComeUnder(Influence{}, frame, share, fare)
+}
+
+// ToComeUnder is ToCome with an analyst's influence on the forecast.
+func (h *History) ToComeUnder(in Influence, frame int, share float64, fare func(class string) float64) []ClassDemand {
 	n := len(h.Classes)
 	fares := make([]float64, n)
 	for c, cl := range h.Classes {
@@ -579,9 +657,11 @@ func (h *History) ToCome(frame int, share float64, fare func(class string) float
 	}
 	share = math.Max(0, math.Min(1, share))
 	mean, revenue := make([]float64, n), make([]float64, n)
-	est := h.estimates()
+	method := in.method(h)
+	est := h.estimates(method)
 	for f := max(frame, 0); f < h.Frames; f++ {
-		value, demand, _ := h.view(est[f], fares)
+		value, demand, _ := h.view(est[f], fares, method)
+		in.scale(h, f, demand)
 		scale := 1.0
 		if f == frame {
 			scale = share
@@ -602,6 +682,116 @@ func (h *History) ToCome(frame int, share float64, fare func(class string) float
 		out = append(out, d)
 	}
 	return out
+}
+
+// Protection is the demand still to come for a cabin from a point of its
+// booking window on, in order of what it is worth. It answers how many
+// seats to hold back from a request of any value, where Controls
+// answers for the values of the cabin's own classes. A request that is
+// not one of the cabin's fare types has a value of its own: a passenger
+// who connects is worth the fare of the whole trip less what the seat on
+// the other flight displaces (NetworkValue).
+type Protection struct {
+	// value is each increment's value, the highest first, and mean and
+	// revenue the demand and the revenue of the increments down to it.
+	value, mean, revenue []float64
+	spread               float64
+}
+
+// ProtectionUnder is the demand still to come from a time frame on, under an
+// analyst's influence. share is the part of the frame still to come.
+func (h *History) ProtectionUnder(in Influence, frame int, share float64, fare func(class string) float64) *Protection {
+	n := len(h.Classes)
+	p := &Protection{spread: h.Spread}
+	if p.spread <= 0 {
+		p.spread = 1
+	}
+	if frame < 0 || frame >= h.Frames {
+		return p
+	}
+	share = math.Max(0, math.Min(1, share))
+	fares := make([]float64, n)
+	for c, cl := range h.Classes {
+		fares[c] = fare(cl)
+	}
+	method := in.method(h)
+	est := h.estimates(method)
+	type increment struct{ demand, value float64 }
+	var pool []increment
+	for f := frame; f < h.Frames; f++ {
+		value, demand, _ := h.view(est[f], fares, method)
+		in.scale(h, f, demand)
+		scale := 1.0
+		if f == frame {
+			scale = share
+		}
+		for c := 0; c < n; c++ {
+			if d := demand[c] * scale; d > 0 && value[c] > 0 {
+				pool = append(pool, increment{d, value[c]})
+			}
+		}
+	}
+	sort.SliceStable(pool, func(i, j int) bool { return pool[i].value > pool[j].value })
+	var mean, revenue float64
+	for _, i := range pool {
+		mean += i.demand
+		revenue += i.demand * i.value
+		p.value, p.mean, p.revenue = append(p.value, i.value), append(p.mean, mean), append(p.revenue, revenue)
+	}
+	return p
+}
+
+// For is the seats to hold back from a request worth value: EMSRb's
+// protection for the demand still to come that is worth more. The
+// request may be sold while the seats left exceed it. A request that is
+// worth nothing, or less, is never sold: every seat is held back from
+// it.
+func (p *Protection) For(value float64) float64 {
+	if !(value > 0) {
+		return math.Inf(1)
+	}
+	if p == nil || len(p.value) == 0 {
+		return 0
+	}
+	// The increments worth more than the request.
+	k := sort.Search(len(p.value), func(i int) bool { return p.value[i] <= value })
+	if k == 0 {
+		return 0
+	}
+	mean, revenue := p.mean[k-1], p.revenue[k-1]
+	if mean <= 0 {
+		return 0
+	}
+	ratio := value / (revenue / mean)
+	return math.Max(0, mean+math.Sqrt(p.spread*mean)*normalQuantile(1-ratio))
+}
+
+// ByFrame is the forecast frame by frame: for each time frame, by class
+// in the order of Classes, the demand that opening the class adds in
+// that frame and what a unit of it is worth. A class with no demand in a
+// frame, or with demand that is worth nothing, has 0 for both. It is
+// what ToCome adds up from a frame on, for a caller that needs every
+// frame of many records, such as a network programme.
+func (h *History) ByFrame(in Influence, fare func(class string) float64) (demand, value [][]float64) {
+	n := len(h.Classes)
+	fares := make([]float64, n)
+	for c, cl := range h.Classes {
+		fares[c] = fare(cl)
+	}
+	method := in.method(h)
+	est := h.estimates(method)
+	demand, value = make([][]float64, h.Frames), make([][]float64, h.Frames)
+	for f := 0; f < h.Frames; f++ {
+		v, d, _ := h.view(est[f], fares, method)
+		in.scale(h, f, d)
+		for c := 0; c < n; c++ {
+			if !(d[c] > 0) || !(v[c] > 0) {
+				d[c], v[c] = 0, 0
+			}
+		}
+		demand[f], value[f] = d, v
+	}
+	return demand, value
 }
 
 // Authorizations turns a frame's controls into the nested authorisations

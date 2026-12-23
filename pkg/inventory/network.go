@@ -114,3 +114,33 @@ func netClass(ladder []Level, fares map[string]float64, class string, value floa
 	}
 	return ladder[len(ladder)-1].Class
 }
+
+// NetworkValue is what a request over several legs is worth on one of
+// them: its fare less the displacement cost of each other leg it uses,
+// which is that leg's bid price. A connecting passenger's seat on this
+// leg earns the fare and costs the network a seat on each of the others.
+func NetworkValue(fare float64, displacement ...float64) float64 {
+	for _, d := range displacement {
+		if d > 0 {
+			fare -= d
+		}
+	}
+	return fare
+}
+
+// VirtualClass is the value class of a request on a leg under virtual
+// nesting: the highest class whose floor the request's value reaches.
+// floors is the least value of each class, the highest class first. The
+// answer is the class's place in floors, or -1 for a value under every
+// floor. A leg that is controlled by value classes sells a request when
+// its value class is open, whatever fare type the request is. With the
+// request's network value (NetworkValue) for the value, this is
+// displacement-adjusted virtual nesting.
+func VirtualClass(value float64, floors []float64) int {
+	for i, f := range floors {
+		if value >= f {
+			return i
+		}
+	}
+	return -1
+}
