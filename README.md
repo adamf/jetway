@@ -466,7 +466,7 @@ contribution available.
 | `pkg/acars` | ARINC 620 OOOI reports (out, off, on, in) as a datalink provider forwards them to the airline |
 | `pkg/paxlst` | Advance passenger information: the UN/EDIFACT PAXLST list a border agency receives before departure, to the public WCO/IATA/ICAO guide |
 | `pkg/iatci` | Inter-airline through check-in: the DCQCKI/DCRCKA dialogue by which one carrier's DCS checks a connecting passenger in on another's flight |
-| `pkg/irops` | Irregular operations: the engine that works the schedule-change queue, rebooking a cancelled flight's passengers onto the next seat over the same city pair |
+| `pkg/irops` | Irregular operations: the engine that works the schedule-change queue, rebooking a cancelled flight's passengers onto the next seat over the same city pair, or over a routing of several legs for the rest of the trip. `Reaccommodate` is the airline's own side: it moves the bookings in the airline's book when the airline cancels a flight |
 | `pkg/ingress` | MATIP, HTTPS, TCP and file-drop listeners, and peer identity |
 | `pkg/egress` | Outbound delivery with backoff and restart recovery; `link_dial` holds a bidirectional framed link open to another node, which is how one switch trunks to another |
 | `pkg/spool` | Durable write-ahead buffer for inbound messages |

@@ -222,7 +222,10 @@ The gaps are:
 - **One queue-driven robot.** `irops.Engine` works the schedule-change queue
   for cancellations. It takes only seats the availability cache shows open,
   unless configured to ask carriers. Retimings, waitlist clearance and the
-  ticketing queue still wait for a person.
+  ticketing queue still wait for a person. A party is moved whole or not
+  at all: the engine does not divide a booking to fit the seats. The
+  airline's own side (`Reaccommodate`) does not reissue the ticket and
+  sends no message to the system that sold the booking.
 - **Waitlist clearance and schedule change** are the 2 producers that would
   make queues useful, and neither exists yet.
 

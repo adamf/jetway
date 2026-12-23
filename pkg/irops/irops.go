@@ -44,6 +44,10 @@ type Candidate struct {
 	Depart     time.Time
 	DepartTime string // HHMM local, optional
 	ArriveTime string // HHMM local, optional
+	// Class, when set, is the one booking class to ask for: the schedule
+	// knows which class has room. Empty asks for the passenger's own class
+	// and then the engine's fallbacks.
+	Class string
 }
 
 // Describe renders the candidate for notes and logs.
@@ -78,6 +82,22 @@ type Outcome struct {
 	// on, when no seat could be confirmed: the item stays for a person, but
 	// the passenger is in the queue for the seats that may free up.
 	Waitlisted []string `json:"waitlisted,omitempty"`
+	// Kind is the routing's kind, as its Router named it, and Legs are
+	// the flights the passenger now holds for the rest of the trip. Kept
+	// counts the legs among them that the record held before. They are
+	// set when the engine has a Router.
+	Kind string   `json:"kind,omitempty"`
+	Legs []string `json:"legs,omitempty"`
+	Kept int      `json:"kept,omitempty"`
+	// Held are the segments the passenger now holds for the rest of the
+	// trip, in the routing's order. Dropped are the segments, besides the
+	// cancelled one, that the record held and the routing did not use.
+	Held    []pnr.Segment `json:"held,omitempty"`
+	Dropped []pnr.Segment `json:"dropped,omitempty"`
+	// Seats is the size of the party. Left says why a booking was not
+	// moved. Reaccommodate sets both.
+	Seats int    `json:"seats,omitempty"`
+	Left  string `json:"left,omitempty"`
 }
 
 // ErrNoAlternative is returned when nothing could carry the passenger. The
@@ -123,6 +143,43 @@ type Engine struct {
 	// before it is looked at again. Zero means ten minutes.
 	RetryAfter time.Duration
 	Log        *slog.Logger
+
+	// Routes, when set, gives whole routings for the rest of a trip in
+	// place of Schedule's flights over one city pair. See reaccom.go.
+	Routes Router
+	// ClassOrder, when set, is the classes to ask for on a routing's leg,
+	// in order, for a passenger who held the class given. Unset, the order
+	// is the passenger's own class, Classes and then Y. An airline moves a
+	// disrupted passenger into the cabin they paid for when their own
+	// class is closed, and only the airline knows its cabins.
+	ClassOrder func(own string) []string
+	// Departed, when set, says a segment's flight has left. The engine
+	// does not move a passenger off a flight that has left. Unset, the
+	// segment's own date and time are read against Now.
+	Departed func(s pnr.Segment) bool
+	// Now is the clock that Departed's default reads. Unset, it is the
+	// wall clock.
+	Now func() time.Time
+	// MaxConnect is the longest wait that makes 2 segments of a record a
+	// connection. Zero means DefaultMaxConnect.
+	MaxConnect time.Duration
+	// Moves, when set, says whether Reaccommodate moves a record. A
+	// record that another system holds a copy of, and will move, is that
+	// system's to move.
+	Moves func(rec *pnr.PNR) bool
+	// Before, when set, orders the bookings that Reaccommodate works:
+	// true when a is to be moved before b. Unset, the first booked is the
+	// first moved. Which passenger gets the last seat is the airline's
+	// own rule.
+	Before func(a, b *pnr.PNR) bool
+	// FlightLimit bounds the bookings Reaccommodate reads for one flight.
+	// Zero means 5,000.
+	FlightLimit int
+	// OnAsked, when set, is told the answer to each leg of a routing that
+	// the engine asked for: the status the segment had when the engine
+	// stopped waiting. A status that still awaits a reply is a carrier
+	// that did not answer in time. It is for the caller's own counts.
+	OnAsked func(c Candidate, class, status string)
 
 	mu    sync.Mutex
 	tried map[string]time.Time
@@ -228,6 +285,9 @@ func (e *Engine) Rebook(ctx context.Context, it *store.QueueItem) (*Outcome, err
 			return nil, err
 		}
 		return &Outcome{Locator: rec.RecordLocator, From: dead.Describe()}, nil
+	}
+	if e.Routes != nil {
+		return e.reroute(ctx, it, rec, dead)
 	}
 	cands, err := e.Schedule.Alternatives(ctx, *dead)
 	if err != nil {

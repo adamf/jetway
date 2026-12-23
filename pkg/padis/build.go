@@ -108,6 +108,14 @@ func BuildPAOREQ(p *pnr.PNR, carrier string, o BuildOptions) (*edifact.Interchan
 	if p.RecordLocator != "" {
 		body = append(body, edifact.Seg("RCI", edifact.Comp(p.Origin.Party, p.RecordLocator, "")))
 	}
+	// The carrier's own locator, when the booking has one, so that a leg
+	// added later is filed against the record the carrier already holds.
+	// See airimp.BuildSell.
+	for _, l := range p.Locators {
+		if l.Owner == carrier && l.Value != "" {
+			body = append(body, edifact.Seg("RCI", edifact.Comp(l.Owner, l.Value, "")))
+		}
+	}
 	body = append(body, tifSegments(p)...)
 
 	n := 0
@@ -164,6 +172,14 @@ func BuildPAORES(req edifact.Message, p *pnr.PNR, outcomes map[string]string, lo
 		}
 		status, ok := outcomes[s.Key()]
 		if !ok {
+			// A segment that nobody decided is answered NO only when it
+			// waits for an answer. The record may hold other segments
+			// that this request did not name: a seat confirmed earlier,
+			// or one cancelled. The response says nothing about them.
+			// Answered NO, a held seat read as refused at the requester.
+			if s.Status != "HN" && s.Status != "PN" && !rescode.ActionCode(s.Status).NeedsReply() {
+				continue
+			}
 			status = "NO"
 		}
 		body = append(body, tvlSegment(s), edifact.Seg("RPI",

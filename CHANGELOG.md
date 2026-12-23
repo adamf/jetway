@@ -5,6 +5,42 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
+## v0.1.119 — An airline moves the passengers of a flight that it cancels
+- `pkg/irops` moved a booking at a distribution system only, and only to
+  another flight over the same city pair. An airline that cancels a
+  flight sends the schedule message and receives none, so the bookings
+  in its own book stayed on the cancelled flight. `Engine.Reaccommodate`
+  is the airline's side. It queues each booking that the system holds on
+  a flight and works it at once. `Moves` leaves a booking to the system
+  that holds it, and `Before` gives the order of the passengers. A
+  booking that nothing can carry stays on the queue, and a second call
+  tries it again.
+- An engine with a `Router` moves a booking over a routing of 1 leg or
+  more, for the rest of the trip. A leg that connected off the cancelled
+  leg is replaced, or is kept when the routing names it again. A routing
+  is held whole: when 1 leg is refused, the engine gives back the legs
+  that it took. A routing that does not reach the end of the trip is not
+  used. The seams are `Candidate.Class`, `ClassOrder`, `Departed`, `Now`,
+  `MaxConnect` and `OnAsked`. The outcome has the kind of the routing and
+  the segments held and dropped. The tests work 5 cases by hand. No
+  standard sets how a reaccommodation function works, and the package
+  says which parts are an airline's practice.
+- A leg that `Gateway.AddSegment` added to a booking was requested with
+  the sender's locator and not the carrier's. The carrier opened a second
+  record for the leg and answered with that record's locator. The
+  cancellation of the old leg then named the second record, the carrier
+  logged an unknown segment, and the seat stayed sold. In wholesky a
+  passenger whom a distribution system moved off a cancelled flight
+  stayed counted on that flight at the airline. `airimp.BuildSell` and
+  `padis.BuildPAOREQ` now carry the carrier's locator when the booking
+  has one, as the 2 cancellation builders did.
+- `padis.BuildPAORES` answered every segment of the carrier's record,
+  with NO for each segment that nobody had decided. The response to a
+  request for 1 added leg then refused the legs that the passenger held.
+  It now answers a segment that was decided or that waits for an answer.
+  The Type B reply answered the segments of the request and had no such
+  fault.
+
 ## v0.1.118 — A part does not begin with a folded line
 - A departure control list that ran to several parts could end a part
   between a name item and the line that it folds onto. The next part

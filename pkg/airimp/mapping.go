@@ -252,6 +252,17 @@ func BuildSell(p *pnr.PNR, carrier string, action ActionCode) string {
 	if p.RecordLocator != "" {
 		els = append(els, &Locator{Carrier: p.Origin.Party, Value: p.RecordLocator})
 	}
+	// The carrier's own locator, when the booking has one. A leg that is
+	// added to a booking the carrier already holds is then filed against
+	// that record. With the sender's locator alone the carrier opened a
+	// second record for the new leg, answered with the second record's
+	// locator, and the cancellation of the old leg that followed named
+	// that record, which never held the old leg: the seat stayed sold.
+	for _, l := range p.Locators {
+		if l.Owner == carrier && l.Value != "" {
+			els = append(els, &Locator{Carrier: l.Owner, Value: l.Value})
+		}
+	}
 	return Build("SS", els...)
 }
 

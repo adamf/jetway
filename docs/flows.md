@@ -254,6 +254,20 @@ a person. With `AskCarriers`, the engine instead requests a closed or unknown
 flight and leaves the passenger holding an HN. That is a different promise to
 the passenger. `AskCarriers` is off by default.
 
+An engine with a `Router` moves the booking for the rest of the trip. The
+Router gives routings of 1 leg or more, in the order the airline prefers.
+The engine holds each leg of a routing before it cancels the old
+itinerary. When a leg is refused, it gives back the legs that it took and
+tries the next routing. A leg that connected off the cancelled flight is
+cancelled with it, unless the routing names that leg again.
+
+The airline that cancels the flight receives no schedule message.
+`Engine.Reaccommodate` is its side: it finds the bookings that the
+airline's own system holds on the flight, queues each one, and works it at
+once. A seat on the airline's own flight is decided by the node's own
+inventory, with nothing on a link. A seat on another carrier is requested
+over the link to that carrier.
+
 ## The aircraft and the tower
 
 There are 2 networks beside the airline's own network. The aircraft reports
