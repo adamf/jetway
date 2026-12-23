@@ -5,6 +5,46 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
+## v0.1.121 — The network programme takes the steps of the legs that move
+- `inventory.DualPrices` cost a large network more than its share. On
+  wholesky's recorded US day, a carrier of 2,330 legs and 53,000
+  products was priced at its 16 data collection points in 1.07 seconds,
+  and a carrier of 4,222 legs and 118,000 products in 6.7 seconds. Each
+  pass of the descent took a step of every leg that was short of seats,
+  and each step sorted the leg's products. Most passes moved 2 to 8
+  legs. 2 legs that share a trip whose products are near in value move
+  each other by the difference of 2 values in each pass, for 100 passes
+  or more. One point of the larger carrier took 790,650 steps for the
+  4,977 that moved a price.
+- A leg now takes its step when a price that the step reads has moved
+  since its last step: its own, or that of a leg that shares a product
+  with it. A move between 2 legs is tried again when a price that it
+  reads has moved. On the dual as it is, a step that is not taken would
+  have moved nothing, and the prices are the same to the last bit. On
+  the smoothed dual a leg takes its step when the prices beside it have
+  moved by a hundredth of the width in all, and the value of the dual
+  is within 1 part in 100,000 of the descent that steps every leg. The
+  sorts are no longer by reflection. The same 2 carriers take 0.19 and
+  0.63 seconds, and the point that took 790,650 steps takes 22,556.
+  The time now follows the legs that are short of seats: 1,106 of the
+  smaller carrier's and 3,797 of the larger's.
+- `inventory.DualNetwork` is a network that is priced many times. At
+  each data collection point `DualPricesFrom` sorted the names of the
+  legs and looked up each leg of each product by its name: 87 ms of the
+  larger carrier's day. `NewDualNetwork` reads the names once, and
+  `Prices` takes the capacity, the fares, the demand and the start by
+  index. `DualPricesFrom` is made from it and gives the answers that it
+  gave.
+- `TestDualPricesFromTheStepBefore` drew a number for each leg in the
+  order of a map, so its networks were not the same from run to run: 6
+  runs had a worst step from 1 part in 372 to 1 part in 916 over the
+  simplex's optimum. It now draws in the order of the legs' names, and
+  the worst step is 1 part in 665, before this change and after it.
+- `BenchmarkDualNetworkOverACarriersDay` prices 2 networks in the shape
+  of those 2 carriers at 16 points each. They take 0.13 and 0.43
+  seconds. With a step of every leg in each pass they took 0.55 and
+  4.39 seconds.
+
 ## v0.1.120 — A forecast that an analyst may change, and a network programme for a whole schedule
 - `inventory.History` read a product that few shoppers look at as having
   several times its demand. A caller that counts exposure in the
