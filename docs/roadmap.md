@@ -61,6 +61,7 @@ the same guess twice.
 | **ATPCO fare and rule records** | `pkg/fare` holds the rule categories by their public numbers and meanings and prices with them. The record layouts (Record 1, 2, 3, the category data tables, routings, footnotes) are licensed and are not reproduced, so a real filing cannot be loaded without a converter that the licensee writes. The mileage system and the IATA construction checks (HIP, BHC, CTM) are not implemented, and for that reason an international multi-stop journey is priced without them. |
 | **IATA Prorate Manual** | `pkg/prorate` divides a fare component by sector mileage. The manual's prorate factors, base amounts and filed provisos are sold and are not reproduced. `Divide` takes the terms of a bilateral agreement from the caller. |
 | **ATPCO Optional Services** | Reason-for-issuance sub-codes are carried as free text rather than validated. The 7 top-level groups are public and are enforced. |
+| **IATA Resolution 830d, and the AIRIMP rules for an SSR and for an element that is longer than a line** | The passenger's contact for operations (`SSR CTCE`, `CTCM`, `CTCR`) is built from one public page: Delta's agency policy on those fields, which gives the codes, the entries of 6 reservation systems, the 3 substitutes in an e-mail address and the language code. The resolution's own text was not read. The teletype element is this project's reading of those entries: the text after the status and a slash, and the passenger after a dash. **A contact that makes a line of more than 63 characters is not passed on in a teletype sell**, because the rule of AIRIMP for such an element was not read. The PADIS request has no such limit. Which passenger an EDIFACT `SSR` names is carried as the PNRGOV guide carries it, in a second element. |
 
 This has 2 consequences.
 
@@ -226,6 +227,15 @@ The gaps are:
   at all: the engine does not divide a booking to fit the seats. The
   airline's own side (`Reaccommodate`) does not reissue the ticket and
   sends no message to the system that sold the booking.
+- **Notices to passengers** (`pkg/notify`) are made for a cancellation,
+  new times, a move to other flights and a flight that is put back. The
+  node sends no e-mail and no text message: a sink posts each notice to a
+  service. The texts are in English. The record of what each passenger
+  was told is in memory, so a node that restarts can tell a passenger a
+  second time. A booking's contact reaches each of its passengers, so a
+  party of 4 with 1 address has 4 notices. A change of aircraft, a
+  misconnection and a denied boarding have no notice. The package takes
+  no answer from a passenger. The embedder does that.
 - **Waitlist clearance and schedule change** are the 2 producers that would
   make queues useful, and neither exists yet.
 

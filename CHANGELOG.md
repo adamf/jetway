@@ -5,6 +5,54 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
+## v0.1.NEXT — A passenger's contact is on the record, and the passenger is told of a change
+- A cancelled or retimed flight became a task on a queue, and nobody told
+  the passenger. The record had no contact for operations either: a line
+  `SSR CTCE BA HK1/J.SMITH//EXAMPLE.COM` matched no recognizer and stayed
+  on the record as an unparsed fragment.
+- `pkg/pnr` has the passenger's contact: `SSR CTCE` (an e-mail address),
+  `SSR CTCM` (a mobile phone number) and `SSR CTCR` (the passenger refused
+  to give one). `EncodeContactEmail` writes an address with the 3
+  substitutes that agents use for the element: `//` for `@`, `..` for `_`
+  and `./` for `-`. It refuses an address that does not read back as it
+  was written: `a._b` and `a_.b` are both written `A...B`. `ContactFor`
+  gives 1 passenger's contact: the requests that name the passenger, and
+  then the booking's. The rule was read on one public page, Delta's agency
+  policy on the SSRCTCE/M/R fields. IATA Resolution 830d and AIRIMP were
+  not read.
+- `pkg/airimp` reads a service request whose text follows the status
+  after a slash, as the published entries have it, for each code. It
+  reads the passenger of a contact request from a name association after
+  a dash, and `Apply` files the contact against that passenger. `BuildSell`
+  passes each contact on to the carrier that it is for, and a contact for
+  `YY` to each carrier. A contact that makes a line of more than 63
+  characters is not passed on: the rule of AIRIMP for such an element
+  was not read.
+- `pkg/padis` carries the passenger of a contact request in a second
+  element of the `SSR` segment, as the PNRGOV guide does, and reads it
+  against the traveller references of the `TIF` segments.
+- A booking request takes `email`, `mobile`, `language` and
+  `contact_refused` for each passenger. `CTCE` and `CTCM` are marked as
+  personal data wherever a request is read, as `DOCS` is.
+- `pkg/notify` is new. A `Notifier` takes a record and an event on 1 of
+  its segments: cancelled, retimed, moved to other flights, or put back.
+  It makes 1 notice for each passenger who has a contact, as a text
+  message or an e-mail, with the facts as data and as a plain text. It
+  hands each notice to a `Sink`: `LogSink` writes a line with the contact
+  hidden, and `HTTPSink` posts JSON to a URL. It sends nothing itself. A
+  passenger is told a thing once: an event that says nothing new to a
+  passenger makes no notice. The passengers who could not be reached are
+  recorded with the reason: no contact, refused, or not delivered.
+- `gateway.Gateway.Notify` tells the passengers of each booking that an
+  `ASM` or `SSM` with `CNL`, `TIM` or `RIN` touches. `irops.Engine.Notify`
+  tells a passenger of the flights that the engine moved them to, and
+  `Reaccommodate` tells the passengers of a booking that it could not
+  move of the cancellation. Both are optional. A gateway or an engine
+  with none is as it was. `notify:` in the configuration gives `jetwayd`
+  a notifier with the log sink or the HTTP sink.
+- The fuzzing of the address decoder found that `0//@` read as the
+  address `0@@`. A text with an `@` in it is now no address.
+
 ## v0.1.124 — The connection that came last has a peer's link
 - A peer has 1 link on a TCP listener, and a connection that comes later
   takes it. The listener identified each connection on a goroutine of its

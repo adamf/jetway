@@ -309,6 +309,89 @@ p := airimp.Default.Clone("carrier-xx").Prepend(airimp.Recognizer{
 not use a message identifier, because much interline traffic omits the
 identifier.
 
+## The passenger's contact (`pkg/pnr`, `pkg/airimp`, `pkg/padis`)
+
+An airline that changes a flight must be able to reach the passenger. The
+record carries the contact as 3 special service requests: `CTCE` for an
+e-mail address, `CTCM` for a mobile phone number, and `CTCR` for a
+passenger who refused to give a contact. IATA Resolution 830d has the rule
+for agents. Its text and the AIRIMP element formats are paid and were not
+read. The source is one public page, Delta's agency policy "Compliance With
+IATA Standard of SSRCTCE/M/R Fields for Customer Contact Data".
+
+That page gives the rule for an e-mail address:
+
+| In the address | In the element |
+| --- | --- |
+| `@` | `//` |
+| `_` | `..` |
+| `-` | `./` |
+
+A language can follow the contact after a slash, as an ISO 639-1 code. A
+phone number has its country code. The entries on that page have the text
+after the status and a slash:
+
+```
+SSR CTCE BA HK1/JOHN..SMITH//EXAMPLE.COM/EN-1SMITH/JOHNMR
+SSR CTCM BA HK1/447700900123
+SSR CTCR BA HK1/REFUSED
+```
+
+`pnr.EncodeContactEmail` writes an address and `pnr.DecodeContactEmail`
+reads one. The substitutes do not make every address distinct: `a._b` and
+`a_.b` are both written `A...B`. The encoder refuses an address that does
+not read back as it was written. `PNR.ContactFor` gives the contact of 1
+passenger: the requests that name the passenger, and then the requests
+that name nobody, which are the booking's.
+
+The name after the dash is this project's reading of the name association
+and is not from the manual. `YY` in the airline position is in the published
+entries. This project reads it as every carrier of the itinerary, and passes
+such a request to each carrier that it sells to. A PADIS request names the
+passenger in a second element of the `SSR` segment, as the PNRGOV guide does.
+
+A booking request gives each passenger's contact as `email`, `mobile`,
+`language` and `contact_refused`. `CTCE` and `CTCM` are personal data: the
+record marks them sensitive, and the console does not show them.
+
+Known limitations: a contact that makes a line of more than 63 characters
+is not passed on in a teletype sell. The rule of AIRIMP for an element
+that is longer than a line was not read.
+
+## Notices to passengers (`pkg/notify`)
+
+`notify.Notifier` takes a record and an event on 1 of its segments:
+cancelled, retimed, moved to other flights, or put back. It makes 1 notice
+for each passenger who has a contact, as a text message or an e-mail. A
+notice has the facts as data and as a plain text in English. The notifier
+hands each notice to a sink. `LogSink` writes a line to a log with the
+contact hidden. `HTTPSink` posts the notice as JSON to a URL. The package
+sends no e-mail and no text message.
+
+A passenger is told a thing once. The notifier keeps what each passenger
+was last told of each flight, and an event that says nothing new makes no
+notice. The notifier records each passenger whom it could not reach, with
+the reason: no contact, refused, or not delivered.
+
+The gateway calls the notifier when a schedule message touches a booking:
+`CNL`, `TIM` and `RIN`. The reaccommodation engine calls it when it moves
+a booking, and `Reaccommodate` calls it for a booking that it could not
+move. A gateway or an engine with no notifier tells nobody. In `jetwayd`
+the `notify:` block of the configuration names the sink:
+
+```yaml
+notify:
+  sink: http            # or log
+  url: https://notices.example.com/send
+  headers:
+    X-Key: $NOTICE_KEY  # read from the environment
+```
+
+No standard sets how an airline makes a notice. The channel and the texts
+are defaults. A passenger with both contacts has a text message when the
+flight leaves on the day of the event or the day after. The passenger has
+an e-mail when the flight leaves later.
+
 ## UN/EDIFACT (`pkg/edifact`)
 
 `pkg/edifact` implements ISO 9735 syntax. This layer is exact. It is the most

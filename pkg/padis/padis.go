@@ -72,6 +72,10 @@ type State struct {
 	// LastSegment is the itinerary segment most recently seen in this message,
 	// which is what a following RPI or SSR qualifies.
 	LastSegment *pnr.Segment
+	// Travellers is each traveller reference that a TIF of this message
+	// carried, with the reference that the passenger has on the record. An
+	// SSR that names a traveller is that passenger's.
+	Travellers map[string]int
 }
 
 // Profile is a set of segment handlers.
@@ -168,12 +172,27 @@ func handleORG(p *pnr.PNR, seg edifact.Segment, _ *State, opts ApplyOptions) ([]
 // adult into someone called "A". And the given name and title arrive
 // concatenated in one component, so the title has to be split off rather than
 // read from its own field.
-func handleTIF(p *pnr.PNR, seg edifact.Segment, _ *State, _ ApplyOptions) ([]Change, bool) {
+func handleTIF(p *pnr.PNR, seg edifact.Segment, st *State, _ ApplyOptions) ([]Change, bool) {
 	surname := strings.TrimSpace(seg.Value(0))
 	if surname == "" {
 		return nil, false
 	}
 	var changes []Change
+	// A passenger's reference on the record is the passenger's place in
+	// it, which Recompute keeps.
+	known := func(ref, given string) {
+		if ref == "" || st == nil {
+			return
+		}
+		for i, x := range p.Passengers {
+			if x.Surname == surname && x.Given == given {
+				if st.Travellers == nil {
+					st.Travellers = map[string]int{}
+				}
+				st.Travellers[ref] = i + 1
+			}
+		}
+	}
 	if len(seg.Elements) == 1 {
 		// A group booking carries its type alongside the name.
 		pt := pnr.PassengerType(strings.ToUpper(seg.Elem(0).Get(1)))
@@ -187,7 +206,9 @@ func handleTIF(p *pnr.PNR, seg edifact.Segment, _ *State, _ ApplyOptions) ([]Cha
 				continue
 			}
 			given, title := pnr.SplitTitle(raw)
+			ref := strings.TrimSpace(c.Get(2))
 			if hasPassenger(p, surname, given) {
+				known(ref, given)
 				continue
 			}
 			pt := pnr.PassengerType(strings.ToUpper(strings.TrimSpace(c.Get(1))))
@@ -195,6 +216,7 @@ func handleTIF(p *pnr.PNR, seg edifact.Segment, _ *State, _ ApplyOptions) ([]Cha
 				Surname: surname, Given: given, Title: title,
 				Type: pt, Infant: pt == pnr.PaxInfant,
 			})
+			known(ref, given)
 			changes = append(changes, Change{Op: "add_passenger", Detail: surname + "/" + raw})
 		}
 	}
@@ -317,6 +339,11 @@ func handleRPI(p *pnr.PNR, seg edifact.Segment, st *State, opts ApplyOptions) ([
 // handleSSR reads a special service request.
 //
 // Profile: SSR+<code>:<status>:<quantity>:<company>:<board>:<off>:<freetext>
+//
+// A contact request (CTCE, CTCM, CTCR) may name its passenger in a second
+// element, ::<traveller reference>, as ssrSegments writes it and as the
+// PNRGOV guide carries the traveller of an SSR. The reference is the one
+// that a TIF of the same message gave the passenger.
 func handleSSR(p *pnr.PNR, seg edifact.Segment, st *State, _ ApplyOptions) ([]Change, bool) {
 	c := seg.Elem(0).First()
 	code := strings.ToUpper(c.Get(0))
@@ -333,6 +360,20 @@ func handleSSR(p *pnr.PNR, seg edifact.Segment, st *State, _ ApplyOptions) ([]Ch
 	}
 	if st.LastSegment != nil {
 		s.SegmentRef = st.LastSegment.Ref
+	}
+	if pnr.IsContactSSR(code) {
+		// A contact is a passenger's or the booking's, and no flight's.
+		s.SegmentRef = 0
+		s.Text = strings.TrimPrefix(s.Text, "/")
+		if len(seg.Elements) > 1 {
+			s.PaxRef = st.Travellers[strings.TrimSpace(seg.Get(1, 2))]
+		}
+		for _, have := range p.SSRs {
+			if have.Code == s.Code && have.Text == s.Text && have.PaxRef == s.PaxRef {
+				// The same contact in a later message is not a second one.
+				return []Change{{Op: "update_ssr", Detail: code + " " + s.Status}}, true
+			}
+		}
 	}
 	p.SSRs = append(p.SSRs, s)
 	return []Change{{Op: "add_ssr", Detail: code + " " + s.Status}}, true
@@ -391,7 +432,8 @@ func sensitiveSSR(code string) bool {
 	case "DOCS", "DOCA", "DOCO", "FOID":
 		return true
 	}
-	return false
+	// CTCE and CTCM hold a passenger's e-mail address and phone number.
+	return pnr.ContactSensitive(code)
 }
 
 func hasPassenger(p *pnr.PNR, surname, given string) bool {

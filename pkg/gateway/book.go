@@ -24,6 +24,40 @@ type BookingPassenger struct {
 	Given   string `json:"given"`
 	Title   string `json:"title,omitempty"`
 	Infant  bool   `json:"infant,omitempty"`
+	// Email and Mobile are the passenger's contact for operations: where
+	// each carrier of the itinerary reaches the passenger when a flight
+	// changes. They go on the record as SSR CTCE and SSR CTCM, and to each
+	// carrier with the sell. Mobile has its country code. Language is an
+	// ISO 639-1 code, or empty. ContactRefused says the passenger was
+	// asked and gave none: the record then has an SSR CTCR.
+	Email          string `json:"email,omitempty"`
+	Mobile         string `json:"mobile,omitempty"`
+	Language       string `json:"language,omitempty"`
+	ContactRefused bool   `json:"contact_refused,omitempty"`
+}
+
+// contactSSRs is the contact requests of 1 passenger of a booking request,
+// whose reference on the record is ref.
+func (p BookingPassenger) contactSSRs(ref int) ([]pnr.SSR, error) {
+	var out []pnr.SSR
+	for _, c := range []struct{ code, value string }{{pnr.SSRContactEmail, p.Email}, {pnr.SSRContactMobile, p.Mobile}} {
+		if strings.TrimSpace(c.value) == "" {
+			continue
+		}
+		s, err := pnr.ContactSSR(c.code, pnr.AnyCarrier, ref, c.value, p.Language)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	if len(out) == 0 && p.ContactRefused {
+		s, err := pnr.ContactSSR(pnr.SSRContactRefused, pnr.AnyCarrier, ref, "", "")
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, nil
 }
 
 // BookingSegment is one requested flight.
@@ -127,6 +161,11 @@ func (r *BookingRequest) validate(now time.Time) error {
 					"wire format can carry; names are limited to letters, digits, "+
 					"spaces, hyphens, apostrophes, periods and slashes", i+1, f.what, bad)
 			}
+		}
+		// A contact that the element cannot carry is refused here. Taken,
+		// it would be on no carrier's record, and nobody would know.
+		if _, err := p.contactSSRs(i + 1); err != nil {
+			return fmt.Errorf("passenger %d: %w", i+1, err)
 		}
 	}
 	for i, s := range r.Segments {
@@ -245,6 +284,15 @@ func (g *Gateway) Book(ctx context.Context, req *BookingRequest) (*BookResult, e
 	}
 	if req.Contact != "" {
 		rec.Contacts = append(rec.Contacts, pnr.Contact{Type: "phone", Text: req.Contact})
+	}
+	// Each passenger's contact for operations. A passenger's reference is
+	// the passenger's place in the request.
+	for i, p := range req.Passengers {
+		ssrs, err := p.contactSSRs(i + 1)
+		if err != nil {
+			return nil, err
+		}
+		rec.SSRs = append(rec.SSRs, ssrs...)
 	}
 	priced, err := g.quoteTime(req, now)
 	if err != nil {
@@ -488,7 +536,8 @@ func sensitiveSSR(code string) bool {
 	case "DOCS", "DOCA", "DOCO", "FOID":
 		return true
 	}
-	return false
+	// CTCE and CTCM hold a passenger's e-mail address and phone number.
+	return pnr.ContactSensitive(code)
 }
 
 // price prices a new record against the node's tariff, when it has one.

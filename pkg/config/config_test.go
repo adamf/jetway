@@ -146,6 +146,9 @@ func TestValidationCatchesMisconfiguration(t *testing.T) {
 			"identity:\n  designator: 1J\npeers:\n  - name: BA\n    egress:\n      type: https_post\n",
 			"needs a url",
 		},
+		{"a sink for the notices that is not one", "identity:\n  designator: 1J\nnotify:\n  sink: smtp\n", "log or http"},
+		{"the http sink without a url", "identity:\n  designator: 1J\nnotify:\n  sink: http\n", "notify.url"},
+		{"the http sink with a url that is none", "identity:\n  designator: 1J\nnotify:\n  sink: http\n  url: ftp://example.com/x\n", "notify.url"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -157,6 +160,24 @@ func TestValidationCatchesMisconfiguration(t *testing.T) {
 				t.Errorf("error %q should mention %q", err, c.want)
 			}
 		})
+	}
+}
+
+// The 2 sinks for the notices to passengers, and none.
+func TestTheSinksForTheNotices(t *testing.T) {
+	for _, yaml := range []string{
+		"identity:\n  designator: 1J\n",
+		"identity:\n  designator: 1J\nnotify:\n  sink: log\n",
+		"identity:\n  designator: 1J\nnotify:\n  sink: http\n  url: https://example.com/notices\n  headers:\n    X-Key: $NOTICE_KEY\n",
+		"identity:\n  designator: 1J\nnotify:\n  sink: http\n  url: http://127.0.0.1:9000/notices\n",
+	} {
+		if _, err := Parse([]byte(yaml)); err != nil {
+			t.Errorf("%q is refused: %v", yaml, err)
+		}
+	}
+	cfg, err := Parse([]byte("identity:\n  designator: 1J\nnotify:\n  sink: http\n  url: https://example.com/notices\n  headers:\n    X-Key: abc\n"))
+	if err != nil || cfg.Notify.Sink != "http" || cfg.Notify.URL != "https://example.com/notices" || cfg.Notify.Headers["X-Key"] != "abc" {
+		t.Errorf("the notices are configured as %+v (%v)", cfg.Notify, err)
 	}
 }
 

@@ -241,14 +241,25 @@ func tifSegments(p *pnr.PNR) []edifact.Segment {
 	return out
 }
 
+// ssrSegments is the record's service requests for a carrier. A contact
+// request (CTCE, CTCM, CTCR) for any carrier goes to each, and it names
+// its passenger in a second element, as the PNRGOV guide carries the
+// traveller reference of an SSR. Without the reference the receiver had
+// the contact of 1 passenger as the contact of the whole booking.
 func ssrSegments(p *pnr.PNR, carrier string) []edifact.Segment {
 	var out []edifact.Segment
 	for _, s := range p.SSRs {
-		if s.Carrier != "" && s.Carrier != carrier {
+		contact := pnr.IsContactSSR(s.Code)
+		forAny := contact && s.Carrier == pnr.AnyCarrier
+		if s.Carrier != "" && s.Carrier != carrier && !forAny {
 			continue
 		}
-		out = append(out, edifact.Seg("SSR", edifact.Comp(
-			s.Code, s.Status, strconv.Itoa(s.Count), carrier, "", "", s.Text)))
+		els := []edifact.Element{edifact.Comp(
+			s.Code, s.Status, strconv.Itoa(s.Count), carrier, "", "", s.Text)}
+		if contact && s.PaxRef > 0 {
+			els = append(els, edifact.Comp("", "", strconv.Itoa(s.PaxRef)))
+		}
+		out = append(out, edifact.Seg("SSR", els...))
 	}
 	return out
 }

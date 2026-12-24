@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/adamf/jetway/pkg/pnr"
 )
 
 // Kind names an element type.
@@ -121,6 +123,17 @@ func (s *SSR) Kind() Kind { return KindSSR }
 func (s *SSR) Wire() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "SSR %s %s %s%d", s.Code, s.Carrier, s.Action, s.Count)
+	if pnr.IsContactSSR(s.Code) {
+		// A contact request has its text after a slash, and the passenger
+		// after a dash: SSR CTCE BA HK1/J.SMITH//EXAMPLE.COM-1SMITH/JOHNMR.
+		if s.FreeText != "" {
+			b.WriteString("/" + s.FreeText)
+		}
+		if s.NameRef != "" {
+			b.WriteString("-" + s.NameRef)
+		}
+		return b.String()
+	}
 	if s.Itinerary != "" {
 		b.WriteString(" " + s.Itinerary)
 	}
@@ -141,7 +154,8 @@ func (s *SSR) Sensitive() bool {
 	case "DOCS", "DOCA", "DOCO", "FOID":
 		return true
 	}
-	return false
+	// CTCE and CTCM hold a passenger's e-mail address and phone number.
+	return pnr.ContactSensitive(s.Code)
 }
 
 // OSI is Other Service Information: advisory free text addressed to a carrier,

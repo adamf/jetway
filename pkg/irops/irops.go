@@ -27,6 +27,7 @@ import (
 
 	"github.com/adamf/jetway/pkg/avail"
 	"github.com/adamf/jetway/pkg/gateway"
+	"github.com/adamf/jetway/pkg/notify"
 	"github.com/adamf/jetway/pkg/pnr"
 	"github.com/adamf/jetway/pkg/queue"
 	"github.com/adamf/jetway/pkg/rescode"
@@ -180,6 +181,11 @@ type Engine struct {
 	// stopped waiting. A status that still awaits a reply is a carrier
 	// that did not answer in time. It is for the caller's own counts.
 	OnAsked func(c Candidate, class, status string)
+	// Notify, when set, tells the passengers of each booking what the
+	// engine did: the flights that a passenger now holds in place of the
+	// cancelled one, and, from Reaccommodate, the cancellation itself to
+	// a passenger for whom nothing was found. Nil tells nobody.
+	Notify *notify.Notifier
 
 	mu    sync.Mutex
 	tried map[string]time.Time
@@ -349,6 +355,13 @@ func (e *Engine) Rebook(ctx context.Context, it *store.QueueItem) (*Outcome, err
 				e.log().Warn("irops: rebooked but could not work the queue item", "locator", rec.RecordLocator, "err", err)
 			}
 			e.log().Info("irops: rebooked", "locator", rec.RecordLocator, "from", dead.Describe(), "to", describe, "tried", tried)
+			if e.Notify != nil {
+				if now, err := e.Store.GetPNR(ctx, rec.RecordLocator); err == nil {
+					if held := now.SegmentByRef(ref); held != nil {
+						e.Notify.Notify(ctx, rec, notify.Event{Kind: notify.Moved, Segment: *dead, To: []pnr.Segment{*held}})
+					}
+				}
+			}
 			return &Outcome{Locator: rec.RecordLocator, From: dead.Describe(), To: describe, Class: class, Tried: tried}, true
 		case code.Waitlisted():
 			waitlistRefs = append(waitlistRefs, ref)

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/adamf/jetway/pkg/pnr"
 )
 
 // Severity and Diagnostic mirror the other codec packages so a gateway can
@@ -190,8 +192,14 @@ var (
 
 	nameRe = regexp.MustCompile(`^(?:-)?(\d{1,2})([A-Z][A-Z0-9 '.-]*)/(.+)$`)
 
+	// The free text follows the status after a space, or after a slash with
+	// no space, which is how the published entries of the contact requests
+	// have it: SSRCTCEYYHK1/J.SMITH//YAHOO.COM.
 	ssrRe = regexp.MustCompile(
-		`^SSR +([A-Z]{4}) +([A-Z0-9]{2}) +([A-Z]{2})(\d{0,2})(?: +(.*))?$`)
+		`^SSR +([A-Z]{4}) +([A-Z0-9]{2}) +([A-Z]{2})(\d{0,2})(?:( +|/)(.*))?$`)
+
+	// A name association at the end of a contact request: -1SMITH/JOHNMR.
+	ssrNameRe = regexp.MustCompile(`-(\d{1,2}[A-Z][A-Z '.]*(?:/[A-Z ]+)+)$`)
 
 	osiRe = regexp.MustCompile(`^OSI +([A-Z0-9]{2}) +(.+)$`)
 
@@ -236,7 +244,23 @@ func matchSSR(line string) (Element, bool) {
 		return nil, false
 	}
 	s := &SSR{Code: m[1], Carrier: m[2], Action: ActionCode(m[3]), Count: atoiOr(m[4], 1)}
-	rest := strings.TrimSpace(m[5])
+	rest := strings.TrimSpace(m[6])
+	if pnr.IsContactSSR(s.Code) {
+		// A contact request: its text is the contact, with no slash before
+		// it, and the passenger is named after a dash at the end.
+		rest = strings.TrimSpace(strings.TrimPrefix(rest, "/"))
+		if loc := ssrNameRe.FindStringSubmatchIndex(rest); loc != nil {
+			s.NameRef = rest[loc[2]:loc[3]]
+			rest = strings.TrimSpace(rest[:loc[0]])
+		}
+		s.FreeText = rest
+		return s, true
+	}
+	if m[5] == "/" {
+		// The slash is the first character of the free text, as it is when
+		// a space is before it.
+		rest = "/" + rest
+	}
 	// A trailing "/name" associates the request with one traveller. Split on the
 	// last slash only: DOCS free text is itself slash-delimited.
 	if i := strings.LastIndex(rest, "/-"); i >= 0 {

@@ -44,6 +44,7 @@ import (
 
 	"github.com/adamf/jetway/pkg/avail"
 	"github.com/adamf/jetway/pkg/gateway"
+	"github.com/adamf/jetway/pkg/notify"
 	"github.com/adamf/jetway/pkg/pnr"
 	"github.com/adamf/jetway/pkg/rescode"
 	"github.com/adamf/jetway/pkg/store"
@@ -388,6 +389,7 @@ func (e *Engine) reroute(ctx context.Context, it *store.QueueItem, rec *pnr.PNR,
 			e.log().Warn("irops: rerouted but could not work the queue item", "locator", locator, "err", err)
 		}
 		e.log().Info("irops: rerouted", "locator", locator, "from", dead.Describe(), "to", strings.Join(legs, ", "), "kind", r.Kind, "tried", tried)
+		e.Notify.Notify(ctx, rec, notify.Event{Kind: notify.Moved, Segment: *dead, To: now})
 		return &Outcome{Locator: locator, From: dead.Describe(), To: strings.Join(legs, ", "), Class: class, Tried: tried,
 			Kind: r.Kind, Legs: legs, Kept: len(kept), Seats: t.Seats, Held: now, Dropped: dropped}, nil
 	}
@@ -463,6 +465,9 @@ func (e *Engine) Reaccommodate(ctx context.Context, f FlightRef, reason string) 
 		}
 		return recs[i].RecordLocator < recs[j].RecordLocator
 	})
+	// told is the reason as a passenger is told it: the caller's words, and
+	// nothing when the caller gave none.
+	told := reason
 	if reason == "" {
 		reason = f.Describe() + " cancelled"
 	}
@@ -517,6 +522,12 @@ func (e *Engine) Reaccommodate(ctx context.Context, f FlightRef, reason string) 
 			}
 			if o.Seats == 0 {
 				o.Seats = seg.Seats
+			}
+			if o.Left != "" {
+				// The passengers of a booking that nothing could carry are
+				// told of the cancellation. Those who were moved were told
+				// of their new flights when they were moved.
+				e.Notify.Notify(ctx, rec, notify.Event{Kind: notify.Cancelled, Segment: *seg, Reason: told})
 			}
 			out = append(out, *o)
 		}

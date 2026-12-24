@@ -27,10 +27,12 @@ import (
 	"github.com/adamf/jetway/pkg/fare"
 	"github.com/adamf/jetway/pkg/iatci"
 	"github.com/adamf/jetway/pkg/metrics"
+	"github.com/adamf/jetway/pkg/notify"
 	"github.com/adamf/jetway/pkg/padis"
 	"github.com/adamf/jetway/pkg/paxlst"
 	"github.com/adamf/jetway/pkg/pnr"
 	"github.com/adamf/jetway/pkg/queue"
+	"github.com/adamf/jetway/pkg/rescode"
 	"github.com/adamf/jetway/pkg/ssim"
 	"github.com/adamf/jetway/pkg/store"
 	"github.com/adamf/jetway/pkg/telemetry"
@@ -234,6 +236,12 @@ type Gateway struct {
 	// lookup behind it searches every record regardless. Zero uses
 	// defaultScheduleScanLimit.
 	ScheduleScanLimit int
+
+	// Notify, when set, tells the passengers of each booking that a
+	// schedule message touches: a cancellation, new times, or a cancelled
+	// flight that is put back. The task for a person is queued as before.
+	// Nil tells nobody, which is how a gateway was before pkg/notify.
+	Notify *notify.Notifier
 
 	// seq tracks the last channel sequence number seen per link, so a gap in a
 	// partner's numbering is visible. It is in memory on purpose: a restart
@@ -1741,6 +1749,18 @@ func (g *Gateway) applySchedule(ctx context.Context, peer *Peer, msg *store.Mess
 			if ok {
 				placed++
 			}
+			// The passengers are told of a cancellation and of a flight
+			// that is put back. New times are told when they are on the
+			// record (retime).
+			switch {
+			case !holdsOrWaits(seg.Status):
+				// A segment that the carrier refused holds nothing to tell
+				// the passenger of.
+			case sm.Action == ssim.ActionCancel:
+				g.Notify.Notify(ctx, rec, notify.Event{Kind: notify.Cancelled, Segment: *seg, At: msg.At})
+			case sm.Action == ssim.ActionReinstate:
+				g.Notify.Notify(ctx, rec, notify.Event{Kind: notify.Reinstated, Segment: *seg, At: msg.At})
+			}
 		}
 	}
 	retimed := 0
@@ -1762,6 +1782,23 @@ func (g *Gateway) applySchedule(ctx context.Context, peer *Peer, msg *store.Mess
 	return nil
 }
 
+// holdsOrWaits says a segment's status is a seat that the passenger holds,
+// waits for or has asked for. A segment that was cancelled or refused is
+// nobody's flight, and its passenger is told nothing of it.
+func holdsOrWaits(status string) bool {
+	info, known := rescode.ActionCode(status).Info()
+	if !known {
+		return true
+	}
+	switch info.Category {
+	case rescode.CatCancel:
+		return false
+	case rescode.CatReply:
+		return info.Confirmed || info.Waitlisted
+	}
+	return true
+}
+
 // retime applies an ASM TIM to a record's segments on the flight: the new
 // departure and arrival go on the segment, and a confirmed holding becomes
 // TK, "confirming, advise times changed", the status the reservation
@@ -1776,6 +1813,9 @@ func (g *Gateway) retime(ctx context.Context, rec *pnr.PNR, want, wireDate strin
 	for attempt := 0; attempt < 5; attempt++ {
 		expected := rec.Version
 		var events []store.Event
+		// told is what the passengers are told when the new times are on
+		// the record: each segment as it was, with its new times.
+		var told []notify.Event
 		for i := range rec.Segments {
 			seg := &rec.Segments[i]
 			if !store.SegmentOnFlight(seg, want, wireDate) || !flightMatches(seg, want, sm) {
@@ -1797,6 +1837,7 @@ func (g *Gateway) retime(ctx context.Context, rec *pnr.PNR, want, wireDate strin
 				continue
 			}
 			was := fmt.Sprintf("%s/%s", seg.DepartTime, seg.ArriveTime)
+			before := *seg
 			changed := false
 			if okDep && dep != seg.DepartTime {
 				seg.DepartTime, changed = dep, true
@@ -1806,6 +1847,9 @@ func (g *Gateway) retime(ctx context.Context, rec *pnr.PNR, want, wireDate strin
 			}
 			if !changed {
 				continue
+			}
+			if holdsOrWaits(before.Status) {
+				told = append(told, notify.Event{Kind: notify.Retimed, Segment: before, Departs: seg.DepartTime, Arrives: seg.ArriveTime, At: msg.At})
 			}
 			if seg.Status == "HK" {
 				seg.Status = "TK"
@@ -1824,6 +1868,9 @@ func (g *Gateway) retime(ctx context.Context, rec *pnr.PNR, want, wireDate strin
 		switch {
 		case err == nil:
 			g.Bus.Publish(EvPNR, g.pnrView(rec))
+			for _, ev := range told {
+				g.Notify.Notify(ctx, rec, ev)
+			}
 			return len(events), nil
 		case errors.Is(err, store.ErrConflict):
 			fresh, gerr := g.Store.GetPNR(ctx, rec.RecordLocator)

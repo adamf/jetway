@@ -76,6 +76,11 @@ func Apply(p *pnr.PNR, m *Message, opts ApplyOptions) []Change {
 			if seg := segmentByItinerary(p, el.Itinerary); seg != nil {
 				s.SegmentRef = seg.Ref
 			}
+			if pnr.IsContactSSR(el.Code) {
+				// A contact is 1 passenger's when the element names the
+				// passenger, and the booking's when it names nobody.
+				s.PaxRef = paxRefOf(p, el.NameRef)
+			}
 			if i := updateSSR(p, s); i >= 0 {
 				add("update_ssr", "%s %s", el.Code, el.Action)
 			} else {
@@ -235,6 +240,12 @@ func BuildSell(p *pnr.PNR, carrier string, action ActionCode) string {
 		els = append(els, grp)
 	}
 	for _, s := range p.SSRs {
+		if pnr.IsContactSSR(s.Code) {
+			if el := contactElement(p, s, carrier); el != nil {
+				els = append(els, el)
+			}
+			continue
+		}
 		if s.Carrier != "" && s.Carrier != carrier {
 			continue
 		}
@@ -333,9 +344,66 @@ func findPassenger(p *pnr.PNR, surname, given string) *pnr.Passenger {
 	return nil
 }
 
+// lineLength is the longest line of text that a Type B message carries
+// (typeb.DefaultLineLength). An element is 1 line.
+const lineLength = 63
+
+// contactElement is a record's contact request as it is passed on to a
+// carrier, or nil when it is not passed on. A request for another carrier
+// is that carrier's. A request for any carrier (YY) goes to each. The
+// passenger is named when the booking has more than 1.
+//
+// An element that is longer than a line is not passed on. The rule of
+// AIRIMP for such an element was not read: the manual is paid. The
+// contact stays on the sender's record.
+func contactElement(p *pnr.PNR, s pnr.SSR, carrier string) *SSR {
+	if s.Carrier != "" && s.Carrier != carrier && s.Carrier != pnr.AnyCarrier {
+		return nil
+	}
+	status, count := ActionCode(s.Status), s.Count
+	if status == "" {
+		status = "HK"
+	}
+	if count <= 0 {
+		count = 1
+	}
+	el := &SSR{Code: s.Code, Carrier: carrier, Action: status, Count: count, FreeText: strings.TrimPrefix(s.Text, "/")}
+	if s.PaxRef > 0 && len(p.Passengers) > 1 {
+		for _, pax := range p.Passengers {
+			if pax.Ref == s.PaxRef {
+				el.NameRef = "1" + pax.Surname + "/" + pax.Given + pax.Title
+			}
+		}
+		if el.NameRef == "" {
+			return nil
+		}
+	}
+	if len(el.Wire()) > lineLength {
+		return nil
+	}
+	return el
+}
+
+// paxRefOf is the reference of the passenger that a name association
+// names, or 0 when it names nobody on the record. A passenger's reference
+// is the passenger's place in the record, which Recompute keeps.
+func paxRefOf(p *pnr.PNR, nameRef string) int {
+	m := nameRe.FindStringSubmatch(nameRef)
+	if m == nil {
+		return 0
+	}
+	given, title := pnr.SplitTitle(strings.Split(m[3], "/")[0])
+	for i, px := range p.Passengers {
+		if strings.EqualFold(px.Surname, strings.TrimSpace(m[2])) && strings.EqualFold(px.Given, given) && (title == "" || px.Title == "" || strings.EqualFold(px.Title, title)) {
+			return i + 1
+		}
+	}
+	return 0
+}
+
 func updateSSR(p *pnr.PNR, s pnr.SSR) int {
 	for i := range p.SSRs {
-		if p.SSRs[i].Code == s.Code && p.SSRs[i].Carrier == s.Carrier && p.SSRs[i].Text == s.Text {
+		if p.SSRs[i].Code == s.Code && p.SSRs[i].Carrier == s.Carrier && p.SSRs[i].Text == s.Text && p.SSRs[i].PaxRef == s.PaxRef {
 			p.SSRs[i].Status = s.Status
 			p.SSRs[i].Count = s.Count
 			return i

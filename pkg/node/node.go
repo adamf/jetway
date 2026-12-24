@@ -29,6 +29,7 @@ import (
 	"github.com/adamf/jetway/pkg/gateway"
 	"github.com/adamf/jetway/pkg/ingress"
 	"github.com/adamf/jetway/pkg/metrics"
+	"github.com/adamf/jetway/pkg/notify"
 	"github.com/adamf/jetway/pkg/queue"
 	"github.com/adamf/jetway/pkg/spool"
 	"github.com/adamf/jetway/pkg/store"
@@ -46,9 +47,12 @@ type Node struct {
 	Store   store.Store
 	Gateway *gateway.Gateway
 	// Ops is the operations desk, when the configuration names a schedule.
-	Ops     *ops.Desk
-	Bus     *gateway.Bus
-	Queues  *queue.Manager
+	Ops    *ops.Desk
+	Bus    *gateway.Bus
+	Queues *queue.Manager
+	// Notify makes the notices to passengers, when the configuration names
+	// a sink for them. Nil tells nobody.
+	Notify  *notify.Notifier
 	Sweeper *queue.Sweeper
 	Router  *egress.Router
 	Spool   *spool.Spool
@@ -160,6 +164,13 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger, opts Optio
 		Notify: func(item *store.QueueItem) { n.Bus.Publish(gateway.EvQueue, item) },
 	}
 	n.Gateway.Queues = n.Queues
+
+	// The passengers of a booking that a schedule message touches are
+	// told, when the configuration names a sink for the notices.
+	if n.Notify = notifierFor(cfg.Notify, log); n.Notify != nil {
+		n.Gateway.Notify = n.Notify
+		log.Info("notices to passengers enabled", "sink", cfg.Notify.Sink)
+	}
 
 	n.Router = egress.NewRouter(st, log)
 	n.Gateway.Sender = n.Router

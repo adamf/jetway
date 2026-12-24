@@ -31,9 +31,42 @@ type Config struct {
 	// control at its stations, movements filed to the network. Empty for a
 	// node that is a gateway and nothing more.
 	Ops Ops `yaml:"ops"`
+	// Notify tells passengers of a schedule change to a flight that they
+	// hold (pkg/notify). Empty for a node that tells nobody.
+	Notify Notify `yaml:"notify"`
 	// LocatorSecret keys record locator allocation. Prefer the
 	// JETWAY_LOCATOR_SECRET environment variable to putting it in a file.
 	LocatorSecret string `yaml:"locator_secret"`
+}
+
+// Notify configures the notices to passengers (pkg/notify). The node
+// makes a notice for each passenger with a contact when a schedule message
+// cancels a flight, changes its times or puts it back, and hands the
+// notice to the sink. The node sends no e-mail and no text message itself.
+type Notify struct {
+	// Sink is where the notices go: "log" writes a line to the node's log
+	// with the contact hidden, and "http" posts each notice as JSON to URL.
+	// Empty means no notices.
+	Sink string `yaml:"sink"`
+	// URL is the service that sends the notices, for the http sink. The
+	// body has the passenger's name and contact.
+	URL string `yaml:"url"`
+	// Headers are sent with each post: a key for the service. A value that
+	// begins with $ is read from the environment.
+	Headers map[string]string `yaml:"headers"`
+}
+
+func (n Notify) validate() error {
+	switch n.Sink {
+	case "", "log":
+		return nil
+	case "http":
+		if !strings.HasPrefix(n.URL, "https://") && !strings.HasPrefix(n.URL, "http://") {
+			return fmt.Errorf("config: notify.url must be an http or https URL when notify.sink is http, got %q", n.URL)
+		}
+		return nil
+	}
+	return fmt.Errorf("config: notify.sink must be log or http, got %q", n.Sink)
 }
 
 // Ops configures the operations desk (pkg/ops).
@@ -468,6 +501,9 @@ func (c *Config) Validate() error {
 		c.Spool.DrainInterval = 5 * time.Second
 	}
 	if err := c.HTTP.TLS.validate("http.tls"); err != nil {
+		return err
+	}
+	if err := c.Notify.validate(); err != nil {
 		return err
 	}
 
