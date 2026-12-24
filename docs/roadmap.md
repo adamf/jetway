@@ -232,10 +232,11 @@ The gaps are:
   node sends no e-mail and no text message: a sink posts each notice to a
   service. The texts are in English. The record of what each passenger
   was told is in memory, so a node that restarts can tell a passenger a
-  second time. A booking's contact reaches each of its passengers, so a
-  party of 4 with 1 address has 4 notices. A change of aircraft, a
-  misconnection and a denied boarding have no notice. The package takes
-  no answer from a passenger. The embedder does that.
+  second time. A booking's contact has 1 notice for the passengers whom it
+  reaches, and the package does not join the notices of 2 bookings that
+  have the same contact. A change of aircraft, a misconnection and a
+  denied boarding have no notice. The package takes no answer from a
+  passenger. The embedder does that.
 - **Waitlist clearance and schedule change** are the 2 producers that would
   make queues useful, and neither exists yet.
 

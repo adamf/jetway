@@ -36,13 +36,16 @@ global airline traffic -- the widening exercise surface is the test plan.
   personal data wherever a request is read, as `DOCS` is.
 - `pkg/notify` is new. A `Notifier` takes a record and an event on 1 of
   its segments: cancelled, retimed, moved to other flights, or put back.
-  It makes 1 notice for each passenger who has a contact, as a text
-  message or an e-mail, with the facts as data and as a plain text. It
-  hands each notice to a `Sink`: `LogSink` writes a line with the contact
-  hidden, and `HTTPSink` posts JSON to a URL. It sends nothing itself. A
-  passenger is told a thing once: an event that says nothing new to a
-  passenger makes no notice. The passengers who could not be reached are
-  recorded with the reason: no contact, refused, or not delivered.
+  It makes 1 notice for each contact of the record, as a text message or
+  an e-mail, with the facts as data and as a plain text. The notice names
+  the passengers whom it is for: a booking of 4 with 1 address has 1
+  notice for the 4, and a passenger with a contact of their own has their
+  own. It hands each notice to a `Sink`: `LogSink` writes a line with the
+  contact hidden, and `HTTPSink` posts JSON to a URL. It sends nothing
+  itself. A passenger is told a thing once: a notice does not name a
+  passenger to whom the event says nothing new. The passengers who could
+  not be reached are recorded with the reason: no contact, refused, or
+  not delivered.
 - `gateway.Gateway.Notify` tells the passengers of each booking that an
   `ASM` or `SSM` with `CNL`, `TIM` or `RIN` touches. `irops.Engine.Notify`
   tells a passenger of the flights that the engine moved them to, and

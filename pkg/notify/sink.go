@@ -29,7 +29,7 @@ func (s LogSink) Deliver(ctx context.Context, n Notice) error {
 	if log == nil {
 		log = slog.Default()
 	}
-	log.InfoContext(ctx, "notice", "id", n.ID, "kind", string(n.Kind), "locator", n.Locator, "passenger", n.PaxRef,
+	log.InfoContext(ctx, "notice", "id", n.ID, "kind", string(n.Kind), "locator", n.Locator, "passengers", len(n.Passengers),
 		"channel", string(n.Channel), "to", Mask(n.To), "flight", n.Flight.Carrier+n.Flight.Number, "date", n.Flight.Date)
 	return nil
 }

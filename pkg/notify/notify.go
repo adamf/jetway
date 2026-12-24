@@ -7,19 +7,22 @@
 // became a task on a queue for a person.
 //
 // A Notifier takes a record and an event on 1 of its segments. It makes 1
-// notice for each passenger of the record who has a contact for
-// operations (pnr.ContactFor: the SSR CTCE and SSR CTCM of the record),
-// by the channel of that contact. A notice has the facts of the event as
-// data and as a plain text in English. The Notifier hands each notice to a
-// Sink that the embedder gives it. It sends no e-mail and no text message
-// itself: LogSink writes a line to a log, and HTTPSink posts the notice as
-// JSON to a URL.
+// notice for each contact for operations of the record (pnr.ContactFor:
+// the SSR CTCE and SSR CTCM of the record), by the channel of that
+// contact. A booking of 4 passengers with 1 address gets 1 notice that
+// names the 4, and a passenger with a contact of their own gets their own.
+// A notice has the facts of the event as data and as a plain text in
+// English. The Notifier hands each notice to a Sink that the embedder
+// gives it. It sends no e-mail and no text message itself: LogSink writes
+// a line to a log, and HTTPSink posts the notice as JSON to a URL.
 //
 // A passenger is told a thing once. The Notifier keeps what each
 // passenger was last told of each flight, and an event that says nothing
-// new makes no notice: a schedule message that arrives twice, a result
-// that the engine reports twice. A cancellation of a flight that was put
-// back since is new, and so are new times.
+// new to a passenger does not name that passenger: a schedule message that
+// arrives twice, a result that the engine reports twice. An event that
+// says nothing new to any passenger of a contact makes no notice for it. A
+// cancellation of a flight that was put back since is new, and so are new
+// times.
 //
 // A passenger with no contact, and one who refused to give a contact (SSR
 // CTCR), cannot be told. The Notifier records each with the reason, for
@@ -145,18 +148,26 @@ func clock(hhmm string) string {
 	return hhmm[:2] + ":" + hhmm[2:]
 }
 
-// Notice is what 1 passenger is told of 1 event.
+// Addressee is 1 passenger whom a notice is for.
+type Addressee struct {
+	// PaxRef names the passenger on the record. Name is the name as
+	// SURNAME/GIVEN TITLE.
+	PaxRef int    `json:"pax_ref"`
+	Name   string `json:"name"`
+}
+
+// Notice is what 1 contact is told of 1 event.
 type Notice struct {
-	// ID is the same for the same passenger, flight and facts, so that a
+	// ID is the same for the same passengers, flight and facts, so that a
 	// sink can tell a notice that it has had.
 	ID   string    `json:"id"`
 	Kind Kind      `json:"kind"`
 	At   time.Time `json:"at"`
-	// Locator and PaxRef name the passenger on the record. Passenger is
-	// the name as SURNAME/GIVEN TITLE.
-	Locator   string `json:"locator"`
-	PaxRef    int    `json:"pax_ref"`
-	Passenger string `json:"passenger"`
+	// Locator names the record. Passengers are the passengers of the
+	// record whom the notice is for, in the order of the record: each one
+	// whom the contact reaches and to whom the event says something new.
+	Locator    string      `json:"locator"`
+	Passengers []Addressee `json:"passengers"`
 	// Channel is how the notice goes, and To the e-mail address, or the
 	// phone number with a plus sign and its country code. Language is the
 	// ISO 639-1 code that the contact carries, or empty. The text is in
@@ -270,6 +281,9 @@ type Stats struct {
 	// Sent is the notices that the sink took, by channel and by kind.
 	Sent   map[Channel]int `json:"sent"`
 	ByKind map[Kind]int    `json:"by_kind"`
+	// Passengers is the passengers whom those notices were for. A notice
+	// to the contact of a booking of 4 counts 1 in Sent and 4 here.
+	Passengers int `json:"passengers"`
 	// Unreached is the passengers who were not told, by the reason.
 	Unreached map[string]int `json:"unreached"`
 	// Repeated is the passengers to whom an event said nothing new.
@@ -382,9 +396,11 @@ func next(was State, ev Event) (State, bool) {
 }
 
 // Notify makes the notices of an event on a segment of a record: 1 for
-// each passenger who has a contact and to whom the event says something
-// new. It hands each to the sink, and records each passenger who was not
-// reached. A nil Notifier does nothing.
+// each contact, for the passengers whom that contact reaches and to whom
+// the event says something new. A booking's contact has 1 notice that
+// names each of those passengers, and a passenger with a contact of their
+// own has their own. It hands each notice to the sink, and records each
+// passenger who was not reached. A nil Notifier does nothing.
 func (n *Notifier) Notify(ctx context.Context, rec *pnr.PNR, ev Event) Result {
 	var res Result
 	if n == nil || rec == nil {
@@ -395,8 +411,42 @@ func (n *Notifier) Notify(ctx context.Context, rec *pnr.PNR, ev Event) Result {
 		at = n.now()
 	}
 	flight := flightOf(ev.Segment)
-	for _, pax := range rec.Passengers {
-		who := pax.Display()
+	miss := func(pax pnr.Passenger, why string) {
+		u := Unreached{Kind: ev.Kind, At: at, Locator: rec.RecordLocator, PaxRef: pax.Ref, Passenger: pax.Display(), Flight: flight, Why: why}
+		res.Unreached = append(res.Unreached, u)
+		n.mu.Lock()
+		if n.stats.Unreached == nil {
+			n.stats.Unreached = map[string]int{}
+		}
+		n.stats.Unreached[why]++
+		keep := n.Keep
+		if keep <= 0 {
+			keep = 2000
+		}
+		n.unreached = append(n.unreached, u)
+		if len(n.unreached) > keep {
+			n.unreached = n.unreached[len(n.unreached)-keep:]
+		}
+		n.mu.Unlock()
+	}
+	// told is 1 passenger of a notice: the passenger's place in the
+	// record, with the key and the state to put back when the sink does
+	// not take the notice.
+	type told struct {
+		at  int
+		key string
+		was State
+	}
+	type batch struct {
+		notice Notice
+		told   []told
+	}
+	var order []string
+	batches := map[string]*batch{}
+	// why is the reason for each passenger who is not reached, by the
+	// passenger's place in the record.
+	why := map[int]string{}
+	for i, pax := range rec.Passengers {
 		key := rec.RecordLocator + "|" + fmt.Sprint(pax.Ref) + "|" + flight.key()
 		n.mu.Lock()
 		was, _ := n.told().Load(key)
@@ -412,54 +462,46 @@ func (n *Notifier) Notify(ctx context.Context, rec *pnr.PNR, ev Event) Result {
 		n.told().Store(key, now)
 		n.mu.Unlock()
 
-		miss := func(why string) {
-			u := Unreached{Kind: ev.Kind, At: at, Locator: rec.RecordLocator, PaxRef: pax.Ref, Passenger: who, Flight: flight, Why: why}
-			res.Unreached = append(res.Unreached, u)
-			n.mu.Lock()
-			if n.stats.Unreached == nil {
-				n.stats.Unreached = map[string]int{}
-			}
-			n.stats.Unreached[why]++
-			keep := n.Keep
-			if keep <= 0 {
-				keep = 2000
-			}
-			n.unreached = append(n.unreached, u)
-			if len(n.unreached) > keep {
-				n.unreached = n.unreached[len(n.unreached)-keep:]
-			}
-			n.mu.Unlock()
-		}
 		c := rec.ContactFor(pax.Ref)
 		if !c.Reachable() {
+			why[i] = NoContact
 			if c.Refused {
-				miss(Refused)
-			} else {
-				miss(NoContact)
+				why[i] = Refused
 			}
 			continue
 		}
-		notice := Notice{Kind: ev.Kind, At: at, Locator: rec.RecordLocator, PaxRef: pax.Ref, Passenger: who, Language: c.Language,
-			Flight: flight, Departs: ev.Departs, Arrives: ev.Arrives, Reason: ev.Reason}
-		for _, s := range ev.To {
-			notice.Now = append(notice.Now, flightOf(s))
+		ch := n.channel(c, ev, at)
+		to := c.Email
+		if ch == SMS {
+			to = "+" + c.Mobile
 		}
-		notice.Channel = n.channel(c, ev, at)
-		if notice.Channel == SMS {
-			notice.To = "+" + c.Mobile
-		} else {
-			notice.To = c.Email
+		b := batches[to]
+		if b == nil {
+			b = &batch{notice: Notice{Kind: ev.Kind, At: at, Locator: rec.RecordLocator, Channel: ch, To: to, Language: c.Language,
+				Flight: flight, Departs: ev.Departs, Arrives: ev.Arrives, Reason: ev.Reason}}
+			for _, s := range ev.To {
+				b.notice.Now = append(b.notice.Now, flightOf(s))
+			}
+			batches[to] = b
+			order = append(order, to)
 		}
-		notice.Text = Text(notice)
-		notice.ID = noticeID(notice)
+		b.notice.Passengers = append(b.notice.Passengers, Addressee{PaxRef: pax.Ref, Name: pax.Display()})
+		b.told = append(b.told, told{at: i, key: key, was: was})
+	}
+	for _, k := range order {
+		b := batches[k]
+		b.notice.Text = Text(b.notice)
+		b.notice.ID = noticeID(b.notice)
 		if n.Sink != nil {
-			if err := n.Sink.Deliver(ctx, notice); err != nil {
-				n.log().Warn("notify: the sink did not take a notice", "locator", rec.RecordLocator, "passenger", pax.Ref, "kind", string(ev.Kind), "err", err)
-				// The passenger was not told: the same event is new again.
+			if err := n.Sink.Deliver(ctx, b.notice); err != nil {
+				n.log().Warn("notify: the sink did not take a notice", "locator", rec.RecordLocator, "passengers", len(b.told), "kind", string(ev.Kind), "err", err)
+				// The passengers were not told: the same event is new again.
 				n.mu.Lock()
-				n.told().Store(key, was)
+				for _, t := range b.told {
+					n.told().Store(t.key, t.was)
+					why[t.at] = NotDelivered
+				}
 				n.mu.Unlock()
-				miss(NotDelivered)
 				continue
 			}
 		}
@@ -467,10 +509,18 @@ func (n *Notifier) Notify(ctx context.Context, rec *pnr.PNR, ev Event) Result {
 		if n.stats.Sent == nil {
 			n.stats.Sent, n.stats.ByKind = map[Channel]int{}, map[Kind]int{}
 		}
-		n.stats.Sent[notice.Channel]++
-		n.stats.ByKind[notice.Kind]++
+		n.stats.Sent[b.notice.Channel]++
+		n.stats.ByKind[b.notice.Kind]++
+		n.stats.Passengers += len(b.told)
 		n.mu.Unlock()
-		res.Notices = append(res.Notices, notice)
+		res.Notices = append(res.Notices, b.notice)
+	}
+	// The passengers who were not reached are recorded in the order of
+	// the record.
+	for i, pax := range rec.Passengers {
+		if w, ok := why[i]; ok {
+			miss(pax, w)
+		}
 	}
 	return res
 }
@@ -490,10 +540,14 @@ func (n *Notifier) channel(c pnr.PassengerContact, ev Event, at time.Time) Chann
 	return DefaultChannel(c, ev, at)
 }
 
-// noticeID is a notice's identity: the passenger, the flight and the
+// noticeID is a notice's identity: the passengers, the flight and the
 // facts, and not the time.
 func noticeID(n Notice) string {
-	parts := []string{n.Locator, fmt.Sprint(n.PaxRef), n.Flight.key(), string(n.Kind), n.Departs, n.Arrives}
+	refs := make([]string, len(n.Passengers))
+	for i, p := range n.Passengers {
+		refs[i] = fmt.Sprint(p.PaxRef)
+	}
+	parts := []string{n.Locator, strings.Join(refs, ","), n.Flight.key(), string(n.Kind), n.Departs, n.Arrives}
 	for _, f := range n.Now {
 		parts = append(parts, f.key())
 	}
@@ -549,7 +603,17 @@ func Text(n Notice) string {
 		}
 		b.WriteString(" Your seat on it stands.")
 	}
-	b.WriteString(" Booking " + n.Locator + ".")
+	b.WriteString(" Booking " + n.Locator)
+	// The text names each passenger whom it is for: a notice to the
+	// contact of a booking can be for a part of its passengers.
+	if len(n.Passengers) > 0 {
+		names := make([]string, len(n.Passengers))
+		for i, p := range n.Passengers {
+			names[i] = p.Name
+		}
+		b.WriteString(", for " + strings.Join(names, ", "))
+	}
+	b.WriteString(".")
 	return b.String()
 }
 
@@ -557,7 +621,7 @@ func Text(n Notice) string {
 func (n *Notifier) Stats() Stats {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	out := Stats{Sent: map[Channel]int{}, ByKind: map[Kind]int{}, Unreached: map[string]int{}, Repeated: n.stats.Repeated}
+	out := Stats{Sent: map[Channel]int{}, ByKind: map[Kind]int{}, Unreached: map[string]int{}, Passengers: n.stats.Passengers, Repeated: n.stats.Repeated}
 	for k, v := range n.stats.Sent {
 		out.Sent[k] = v
 	}

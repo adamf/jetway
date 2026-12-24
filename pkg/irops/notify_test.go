@@ -19,10 +19,19 @@ func (k *told) Deliver(_ context.Context, n notify.Notice) error {
 	return nil
 }
 
+// namesOf is the passengers of a notice, with a plus sign between them.
+func namesOf(n notify.Notice) string {
+	var names []string
+	for _, p := range n.Passengers {
+		names = append(names, p.Name)
+	}
+	return strings.Join(names, "+")
+}
+
 func (k *told) lines() string {
 	var out []string
 	for _, n := range k.notices {
-		out = append(out, string(n.Kind)+" "+n.Passenger+" "+string(n.Channel)+" "+n.To)
+		out = append(out, string(n.Kind)+" "+namesOf(n)+" "+string(n.Channel)+" "+n.To)
 	}
 	return strings.Join(out, "\n")
 }
@@ -72,11 +81,11 @@ func TestTheAirlineTellsThePassengersWhatBecameOfThem(t *testing.T) {
 	}
 	loc1, loc2 := first.PNR.RecordLocator, second.PNR.RecordLocator
 	moved, cancelled := sink.notices[0], sink.notices[1]
-	if moved.Locator != loc1 || moved.Text != "You no longer fly on BA117 16DEC LHR-JFK. You now fly on BA175 16DEC LHR-JFK, which leaves at 13:00. Booking "+loc1+"." ||
+	if moved.Locator != loc1 || moved.Text != "You no longer fly on BA117 16DEC LHR-JFK. You now fly on BA175 16DEC LHR-JFK, which leaves at 13:00. Booking "+loc1+", for FIRST/ADA MS." ||
 		len(moved.Now) != 1 || moved.Now[0].Number != "0175" || moved.Now[0].Departs != "1300" || moved.Flight.Departs != "0900" {
 		t.Errorf("ADA's notice: %+v", moved)
 	}
-	if cancelled.Locator != loc2 || cancelled.Text != "BA117 16DEC LHR-JFK is cancelled. Reason: aircraft unserviceable. We will tell you when you have another flight. Booking "+loc2+"." {
+	if cancelled.Locator != loc2 || cancelled.Text != "BA117 16DEC LHR-JFK is cancelled. Reason: aircraft unserviceable. We will tell you when you have another flight. Booking "+loc2+", for SECOND/CY MR." {
 		t.Errorf("CY's notice: %+v", cancelled)
 	}
 	if list := n.Unreached(); len(list) != 1 || list[0].Passenger != "FIRST/BEA MS" || list[0].Why != notify.NoContact || list[0].Kind != notify.Moved {
@@ -144,7 +153,7 @@ func TestADistributionSystemTellsThePassengerOfTheNewFlight(t *testing.T) {
 	if got, want := sink.lines(), "cancelled STRANDED/ANN MS email ann@example.org\nmoved STRANDED/ANN MS email ann@example.org"; got != want {
 		t.Fatalf("the passenger was told:\n%s\nwant:\n%s", got, want)
 	}
-	if got, want := sink.notices[1].Text, "You no longer fly on BA117 16DEC LHR-JFK. You now fly on BA179 16DEC LHR-JFK, which leaves at 18:00. Booking "+res.PNR.RecordLocator+"."; got != want {
+	if got, want := sink.notices[1].Text, "You no longer fly on BA117 16DEC LHR-JFK. You now fly on BA179 16DEC LHR-JFK, which leaves at 18:00. Booking "+res.PNR.RecordLocator+", for STRANDED/ANN MS."; got != want {
 		t.Errorf("the notice of the new flight: %q\nwant %q", got, want)
 	}
 }

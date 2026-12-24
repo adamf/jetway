@@ -71,9 +71,9 @@ func TestAPassengerIsToldEachThingOnce(t *testing.T) {
 		t.Fatalf("the cancellation: %d notices, %d not reached, %d repeated\nwant 1, 2 and 0: %+v", len(res.Notices), len(res.Unreached), res.Repeated, res)
 	}
 	got := res.Notices[0]
-	want := Notice{ID: got.ID, Kind: Cancelled, At: at, Locator: "AB1234", PaxRef: 1, Passenger: "SMITH/JOHN MR", Channel: SMS, To: "+447700900123", Language: "EN",
+	want := Notice{ID: got.ID, Kind: Cancelled, At: at, Locator: "AB1234", Passengers: []Addressee{{PaxRef: 1, Name: "SMITH/JOHN MR"}}, Channel: SMS, To: "+447700900123", Language: "EN",
 		Flight: Flight{Carrier: "BA", Number: "0117", Date: "16DEC", Board: "LHR", Off: "JFK", Departs: "0900", Arrives: "1200"}, Reason: "aircraft unserviceable",
-		Text: "BA117 16DEC LHR-JFK is cancelled. Reason: aircraft unserviceable. We will tell you when you have another flight. Booking AB1234."}
+		Text: "BA117 16DEC LHR-JFK is cancelled. Reason: aircraft unserviceable. We will tell you when you have another flight. Booking AB1234, for SMITH/JOHN MR."}
 	if got.ID == "" || !sameNotice(got, want) {
 		t.Errorf("JOHN's notice is\n%+v\nwant\n%+v", got, want)
 	}
@@ -95,7 +95,7 @@ func TestAPassengerIsToldEachThingOnce(t *testing.T) {
 
 	to := seg("0175", "LHR", "JFK", "1300", "1600")
 	res = n.Notify(ctx, rec, Event{Kind: Moved, Segment: dead, To: []pnr.Segment{to}})
-	if len(res.Notices) != 1 || res.Notices[0].Text != "You no longer fly on BA117 16DEC LHR-JFK. You now fly on BA175 16DEC LHR-JFK, which leaves at 13:00. Booking AB1234." ||
+	if len(res.Notices) != 1 || res.Notices[0].Text != "You no longer fly on BA117 16DEC LHR-JFK. You now fly on BA175 16DEC LHR-JFK, which leaves at 13:00. Booking AB1234, for SMITH/JOHN MR." ||
 		len(res.Notices[0].Now) != 1 || res.Notices[0].Now[0] != (Flight{Carrier: "BA", Number: "0175", Date: "16DEC", Board: "LHR", Off: "JFK", Departs: "1300", Arrives: "1600"}) {
 		t.Errorf("the move: %+v", res)
 	}
@@ -107,19 +107,19 @@ func TestAPassengerIsToldEachThingOnce(t *testing.T) {
 	}
 	// Another way: over Manchester.
 	res = n.Notify(ctx, rec, Event{Kind: Moved, Segment: dead, To: []pnr.Segment{seg("0200", "LHR", "MAN", "1000", "1100"), seg("0302", "MAN", "JFK", "1230", "1530")}})
-	if len(res.Notices) != 1 || res.Notices[0].Text != "You no longer fly on BA117 16DEC LHR-JFK. You now fly on BA200 16DEC LHR-MAN, which leaves at 10:00, and then on BA302 16DEC MAN-JFK, which leaves at 12:30. Booking AB1234." {
+	if len(res.Notices) != 1 || res.Notices[0].Text != "You no longer fly on BA117 16DEC LHR-JFK. You now fly on BA200 16DEC LHR-MAN, which leaves at 10:00, and then on BA302 16DEC MAN-JFK, which leaves at 12:30. Booking AB1234, for SMITH/JOHN MR." {
 		t.Errorf("the move over a connection: %+v", res)
 	}
 
 	res = n.Notify(ctx, rec, Event{Kind: Reinstated, Segment: dead})
-	if len(res.Notices) != 1 || res.Notices[0].Text != "BA117 16DEC LHR-JFK flies again. It leaves at 09:00. Your seat on it stands. Booking AB1234." {
+	if len(res.Notices) != 1 || res.Notices[0].Text != "BA117 16DEC LHR-JFK flies again. It leaves at 09:00. Your seat on it stands. Booking AB1234, for SMITH/JOHN MR." {
 		t.Errorf("the flight put back: %+v", res)
 	}
 	if res = n.Notify(ctx, rec, Event{Kind: Reinstated, Segment: dead}); len(res.Notices) != 0 || res.Repeated != 3 {
 		t.Errorf("the flight put back a second time: %+v", res)
 	}
 	if res = n.Notify(ctx, rec, Event{Kind: Cancelled, Segment: dead}); len(res.Notices) != 1 || res.Notices[0].Kind != Cancelled ||
-		res.Notices[0].Text != "BA117 16DEC LHR-JFK is cancelled. We will tell you when you have another flight. Booking AB1234." {
+		res.Notices[0].Text != "BA117 16DEC LHR-JFK is cancelled. We will tell you when you have another flight. Booking AB1234, for SMITH/JOHN MR." {
 		t.Errorf("a second cancellation after the flight was put back: %+v\nwant JOHN told", res)
 	}
 	// The way over Manchester, which was the last that JOHN was told of
@@ -170,18 +170,18 @@ func TestNewTimesAreToldWhenTheyChange(t *testing.T) {
 	ctx := context.Background()
 	res := n.Notify(ctx, rec, Event{Kind: Retimed, Segment: was, Departs: "1030", Arrives: "1330"})
 	if len(res.Notices) != 1 || res.Notices[0].Departs != "1030" || res.Notices[0].Arrives != "1330" ||
-		res.Notices[0].Text != "BA117 16DEC LHR-JFK now leaves at 10:30 and arrives at 13:30. It was to leave at 09:00. Booking AB1234." {
+		res.Notices[0].Text != "BA117 16DEC LHR-JFK now leaves at 10:30 and arrives at 13:30. It was to leave at 09:00. Booking AB1234, for SMITH/JOHN MR." {
 		t.Errorf("the new times: %+v", res)
 	}
 	if res = n.Notify(ctx, rec, Event{Kind: Retimed, Segment: was, Departs: "1030", Arrives: "1330"}); len(res.Notices) != 0 || res.Repeated != 3 {
 		t.Errorf("the same times a second time: %+v", res)
 	}
 	res = n.Notify(ctx, rec, Event{Kind: Retimed, Segment: was, Arrives: "1400"})
-	if len(res.Notices) != 1 || res.Notices[0].Text != "BA117 16DEC LHR-JFK now arrives at 14:00. Booking AB1234." {
+	if len(res.Notices) != 1 || res.Notices[0].Text != "BA117 16DEC LHR-JFK now arrives at 14:00. Booking AB1234, for SMITH/JOHN MR." {
 		t.Errorf("a new arrival: %+v", res)
 	}
 	res = n.Notify(ctx, rec, Event{Kind: Retimed, Segment: was, Departs: "0900"})
-	if len(res.Notices) != 1 || res.Notices[0].Text != "BA117 16DEC LHR-JFK now leaves at 09:00. Booking AB1234." {
+	if len(res.Notices) != 1 || res.Notices[0].Text != "BA117 16DEC LHR-JFK now leaves at 09:00. Booking AB1234, for SMITH/JOHN MR." {
 		t.Errorf("the first time again: %+v", res)
 	}
 	if res = n.Notify(ctx, rec, Event{Kind: Reinstated, Segment: was}); len(res.Notices) != 0 || res.Repeated != 3 {
@@ -257,14 +257,120 @@ func TestTheChannelIsTheContacts(t *testing.T) {
 	if res := n.Notify(ctx, rec, Event{Kind: Cancelled, Segment: was, At: day}); len(res.Notices) != 1 || res.Notices[0].Channel != Email {
 		t.Errorf("the embedder chose e-mail: %+v", res.Notices)
 	}
-	// The booking's contact reaches each passenger who has none of their own.
-	shared := party()
-	shared.SSRs = []pnr.SSR{{Code: "CTCM", Carrier: "YY", Status: "HK", Count: 1, Text: "12025550143"}}
+}
+
+// A contact has 1 notice for each event, with the passengers whom it is
+// for. A booking of 4 on BA0117 has an address for the booking. BEA has a
+// number of her own, and CY refused to give a contact.
+//
+// The flight is cancelled 30 days before it leaves. The booking's address
+// has 1 notice, for ADA and DEE. BEA has her own, by text message. CY is
+// not reached. That is 2 notices for 3 passengers.
+//
+// The service that sends text messages is down for the second event, the
+// move to BA0175: the address has its notice, and BEA is not reached. The
+// same move comes again with the service up. BEA alone is told: the event
+// says nothing new to ADA and DEE, and the address has no second notice.
+func TestAContactHasOneNoticeForItsPassengers(t *testing.T) {
+	ssr := func(code string, pax int, text string) pnr.SSR {
+		return pnr.SSR{Code: code, Carrier: "YY", Status: "HK", Count: 1, PaxRef: pax, Text: text}
+	}
+	rec := &pnr.PNR{RecordLocator: "CD5678",
+		Passengers: []pnr.Passenger{{Ref: 1, Surname: "FIRST", Given: "ADA", Title: "MS"}, {Ref: 2, Surname: "FIRST", Given: "BEA", Title: "MS"},
+			{Ref: 3, Surname: "FIRST", Given: "CY", Title: "MR"}, {Ref: 4, Surname: "FIRST", Given: "DEE", Title: "MS"}},
+		Segments: []pnr.Segment{seg("0117", "LHR", "JFK", "0900", "1200")},
+		SSRs:     []pnr.SSR{ssr("CTCE", 0, "FIRST//EXAMPLE.ORG"), ssr("CTCM", 2, "12025550143"), ssr("CTCR", 3, "REFUSED")}}
+	var down Channel
+	var took []Notice
+	n := &Notifier{Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Sink: SinkFunc(func(_ context.Context, x Notice) error {
+		if x.Channel == down {
+			return errors.New("the service is down")
+		}
+		took = append(took, x)
+		return nil
+	})}
+	ctx := context.Background()
+	at := day.AddDate(0, 0, -30)
+	dead := rec.Segments[0]
+
+	res := n.Notify(ctx, rec, Event{Kind: Cancelled, Segment: dead, At: at})
+	if len(res.Notices) != 2 || len(took) != 2 || len(res.Unreached) != 1 || res.Unreached[0].PaxRef != 3 || res.Unreached[0].Why != Refused {
+		t.Fatalf("the cancellation: %+v\nwant 2 notices and CY not reached", res)
+	}
+	flight := Flight{Carrier: "BA", Number: "0117", Date: "16DEC", Board: "LHR", Off: "JFK", Departs: "0900", Arrives: "1200"}
+	booking := Notice{ID: res.Notices[0].ID, Kind: Cancelled, At: at, Locator: "CD5678",
+		Passengers: []Addressee{{PaxRef: 1, Name: "FIRST/ADA MS"}, {PaxRef: 4, Name: "FIRST/DEE MS"}}, Channel: Email, To: "first@example.org", Flight: flight,
+		Text: "BA117 16DEC LHR-JFK is cancelled. We will tell you when you have another flight. Booking CD5678, for FIRST/ADA MS, FIRST/DEE MS."}
+	own := Notice{ID: res.Notices[1].ID, Kind: Cancelled, At: at, Locator: "CD5678",
+		Passengers: []Addressee{{PaxRef: 2, Name: "FIRST/BEA MS"}}, Channel: SMS, To: "+12025550143", Flight: flight,
+		Text: "BA117 16DEC LHR-JFK is cancelled. We will tell you when you have another flight. Booking CD5678, for FIRST/BEA MS."}
+	if !sameNotice(res.Notices[0], booking) || !sameNotice(res.Notices[1], own) {
+		t.Errorf("the notices are\n%+v\n%+v\nwant\n%+v\n%+v", res.Notices[0], res.Notices[1], booking, own)
+	}
+	if booking.ID == "" || booking.ID == own.ID {
+		t.Errorf("the 2 notices have the identities %q and %q", booking.ID, own.ID)
+	}
+	if st := n.Stats(); st.Sent[Email] != 1 || st.Sent[SMS] != 1 || st.Passengers != 3 || st.Unreached[Refused] != 1 {
+		t.Errorf("the counts: %+v\nwant 1 e-mail and 1 text message for 3 passengers, and 1 who refused", st)
+	}
+
+	down = SMS
+	to := []pnr.Segment{seg("0175", "LHR", "JFK", "1300", "1600")}
+	res = n.Notify(ctx, rec, Event{Kind: Moved, Segment: dead, To: to, At: at})
+	if len(res.Notices) != 1 || res.Notices[0].To != "first@example.org" || len(res.Notices[0].Passengers) != 2 ||
+		len(res.Unreached) != 2 || res.Unreached[0].PaxRef != 2 || res.Unreached[0].Why != NotDelivered || res.Unreached[1].PaxRef != 3 || res.Unreached[1].Why != Refused {
+		t.Fatalf("the move with the text messages down: %+v\nwant the address told, and BEA and CY not reached", res)
+	}
+	down = ""
+	res = n.Notify(ctx, rec, Event{Kind: Moved, Segment: dead, To: to, At: at})
+	if len(res.Notices) != 1 || res.Notices[0].To != "+12025550143" || len(res.Notices[0].Passengers) != 1 || res.Notices[0].Passengers[0].PaxRef != 2 || res.Repeated != 3 ||
+		res.Notices[0].Text != "You no longer fly on BA117 16DEC LHR-JFK. You now fly on BA175 16DEC LHR-JFK, which leaves at 13:00. Booking CD5678, for FIRST/BEA MS." {
+		t.Errorf("the same move with the text messages up: %+v\nwant BEA alone told, and 3 repeated", res)
+	}
+	// 2 cancellations and 2 moves went out, for 3 passengers each time: 6.
+	if st := n.Stats(); st.Sent[Email] != 2 || st.Sent[SMS] != 2 || st.Passengers != 6 || st.ByKind[Moved] != 2 || st.Unreached[NotDelivered] != 1 {
+		t.Errorf("the counts at the end: %+v", st)
+	}
+
+	// The service that sends e-mail is down for the flight put back: ADA
+	// and DEE are not reached, and BEA is told. When the same event comes
+	// again with the service up, the address has its notice for the 2.
+	down = Email
+	res = n.Notify(ctx, rec, Event{Kind: Reinstated, Segment: dead, At: at})
+	if len(res.Notices) != 1 || res.Notices[0].Channel != SMS || len(res.Unreached) != 3 ||
+		res.Unreached[0].PaxRef != 1 || res.Unreached[0].Why != NotDelivered || res.Unreached[2].PaxRef != 4 || res.Unreached[2].Why != NotDelivered {
+		t.Fatalf("the flight put back with the e-mail down: %+v\nwant BEA told, and ADA, CY and DEE not reached", res)
+	}
+	down = ""
+	res = n.Notify(ctx, rec, Event{Kind: Reinstated, Segment: dead, At: at})
+	if len(res.Notices) != 1 || res.Notices[0].To != "first@example.org" || len(res.Notices[0].Passengers) != 2 || res.Repeated != 2 ||
+		res.Notices[0].Text != "BA117 16DEC LHR-JFK flies again. It leaves at 09:00. Your seat on it stands. Booking CD5678, for FIRST/ADA MS, FIRST/DEE MS." {
+		t.Errorf("the flight put back with the e-mail up: %+v\nwant the address told for ADA and DEE, and 2 repeated", res)
+	}
+
+	// A passenger of the booking's address who was told before is not named
+	// again: the notice is for the other alone.
+	m := NewMemory(0)
+	m.Store("CD5678|1|BA117/16DEC/LHR", State{Cancelled: true})
+	n = &Notifier{Told: m}
+	res = n.Notify(ctx, rec, Event{Kind: Cancelled, Segment: dead, At: at})
+	// The notices are in the order of the first passenger of each: the
+	// notice of BEA, then the notice of the address.
+	if len(res.Notices) != 2 || res.Notices[0].To != "+12025550143" || len(res.Notices[1].Passengers) != 1 || res.Notices[1].Passengers[0] != (Addressee{PaxRef: 4, Name: "FIRST/DEE MS"}) ||
+		!strings.HasSuffix(res.Notices[1].Text, "Booking CD5678, for FIRST/DEE MS.") || res.Repeated != 1 {
+		t.Errorf("with ADA told before: %+v\nwant the address told for DEE alone", res)
+	}
+	// 2 passengers who each gave the same number are 1 contact.
+	rec.SSRs = []pnr.SSR{ssr("CTCM", 1, "12025550143"), ssr("CTCM", 2, "12025550143"), ssr("CTCE", 4, "DEE//EXAMPLE.ORG")}
 	n = &Notifier{}
-	res := n.Notify(ctx, shared, Event{Kind: Cancelled, Segment: was, At: day})
-	if len(res.Notices) != 3 || res.Notices[2].To != "+12025550143" || res.Notices[2].Passenger != "SMITH/TOM MSTR" ||
-		res.Notices[0].ID == res.Notices[1].ID {
-		t.Errorf("a booking with 1 number for its 3 passengers: %+v", res)
+	res = n.Notify(ctx, rec, Event{Kind: Cancelled, Segment: dead, At: at})
+	if len(res.Notices) != 2 || len(res.Notices[0].Passengers) != 2 || res.Notices[0].To != "+12025550143" || res.Notices[1].To != "dee@example.org" ||
+		len(res.Unreached) != 1 || res.Unreached[0].Why != NoContact {
+		t.Errorf("2 passengers with the same number: %+v\nwant 1 text message for the 2, DEE's e-mail, and CY with no contact", res)
+	}
+	// A notice that names nobody has no names in its text.
+	if got := Text(Notice{Kind: Cancelled, Locator: "CD5678", Flight: flight}); got != "BA117 16DEC LHR-JFK is cancelled. We will tell you when you have another flight. Booking CD5678." {
+		t.Errorf("the text of a notice with no passengers: %q", got)
 	}
 }
 
@@ -341,7 +447,7 @@ func TestTheLogHasNoContact(t *testing.T) {
 	n.Notify(context.Background(), rec, Event{Kind: Cancelled, Segment: rec.Segments[0], At: day})
 	n.Notify(context.Background(), rec, Event{Kind: Retimed, Segment: rec.Segments[0], Departs: "1000", At: day.AddDate(0, 0, -9)})
 	line := buf.String()
-	for _, want := range []string{"kind=cancelled", "locator=AB1234", "channel=sms", "to=***23", "flight=BA0117", "channel=email", "to=j***@example.com"} {
+	for _, want := range []string{"kind=cancelled", "locator=AB1234", "passengers=1", "channel=sms", "to=***23", "flight=BA0117", "channel=email", "to=j***@example.com"} {
 		if !strings.Contains(line, want) {
 			t.Errorf("the log has no %q:\n%s", want, line)
 		}

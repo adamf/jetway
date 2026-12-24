@@ -362,14 +362,17 @@ that is longer than a line was not read.
 
 `notify.Notifier` takes a record and an event on 1 of its segments:
 cancelled, retimed, moved to other flights, or put back. It makes 1 notice
-for each passenger who has a contact, as a text message or an e-mail. A
-notice has the facts as data and as a plain text in English. The notifier
-hands each notice to a sink. `LogSink` writes a line to a log with the
-contact hidden. `HTTPSink` posts the notice as JSON to a URL. The package
-sends no e-mail and no text message.
+for each contact of the record, as a text message or an e-mail. The notice
+names the passengers whom it is for. A booking of 4 with 1 address has 1
+notice for the 4, and a passenger with a contact of their own has their
+own. A notice has the facts as data and as a plain text in English. The
+notifier hands each notice to a sink. `LogSink` writes a line to a log with
+the contact hidden. `HTTPSink` posts the notice as JSON to a URL. The
+package sends no e-mail and no text message.
 
 A passenger is told a thing once. The notifier keeps what each passenger
-was last told of each flight, and an event that says nothing new makes no
+was last told of each flight. A notice does not name a passenger to whom
+the event says nothing new, and a contact with no such passenger has no
 notice. The notifier records each passenger whom it could not reach, with
 the reason: no contact, refused, or not delivered.
 

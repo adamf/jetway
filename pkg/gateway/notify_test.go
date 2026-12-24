@@ -44,6 +44,15 @@ func asmAt(hhmm, text string) []byte {
 
 type taken struct{ notices []notify.Notice }
 
+// namesOf is the passengers of a notice, with a plus sign between them.
+func namesOf(n notify.Notice) string {
+	var names []string
+	for _, p := range n.Passengers {
+		names = append(names, p.Name)
+	}
+	return strings.Join(names, "+")
+}
+
 func (k *taken) Deliver(_ context.Context, n notify.Notice) error {
 	k.notices = append(k.notices, n)
 	return nil
@@ -94,7 +103,7 @@ func TestAScheduleMessageTellsThePassengers(t *testing.T) {
 		t.Helper()
 		var got []string
 		for _, n := range sink.notices {
-			got = append(got, n.Locator+" "+string(n.Kind)+" "+n.Passenger+" "+string(n.Channel)+" "+n.To)
+			got = append(got, n.Locator+" "+string(n.Kind)+" "+namesOf(n)+" "+string(n.Channel)+" "+n.To)
 		}
 		sink.notices = nil
 		// The store gives the bookings of a flight in no order.
@@ -126,7 +135,7 @@ func TestAScheduleMessageTellsThePassengers(t *testing.T) {
 	ingest(asmAt("1433", "ASM\nLT\nTIM\nBA0117/16DEC\nLHR 0930 JFK 1230"))
 	for _, n := range sink.notices {
 		if n.Departs != "0930" || n.Arrives != "1230" || n.Flight.Departs != "0900" ||
-			n.Text != "BA117 16DEC LHR-JFK now leaves at 09:30 and arrives at 12:30. It was to leave at 09:00. Booking "+n.Locator+"." {
+			n.Text != "BA117 16DEC LHR-JFK now leaves at 09:30 and arrives at 12:30. It was to leave at 09:00. Booking "+n.Locator+", for SMITH/JOHN MR." {
 			t.Errorf("the new times: %+v", n)
 		}
 	}
