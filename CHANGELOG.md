@@ -5,7 +5,7 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
-## v0.1.NEXT — A passenger's contact is on the record, and the passenger is told of a change
+## v0.1.125 — A passenger's contact is on the record, and the passenger is told of a change
 - A cancelled or retimed flight became a task on a queue, and nobody told
   the passenger. The record had no contact for operations either: a line
   `SSR CTCE BA HK1/J.SMITH//EXAMPLE.COM` matched no recognizer and stayed
