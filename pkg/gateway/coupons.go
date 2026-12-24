@@ -202,6 +202,21 @@ func segmentsOn(rec *pnr.PNR, flight dcs.Key) []int {
 	return append(live, dead...)
 }
 
+// CouponOf is the coupon that a document has for a flight, as
+// ChangeCoupons finds it, with the number of the document that has it: the
+// document that is named, or the one that was issued in exchange for it. A
+// display of a departure reads it for the status of each passenger's
+// coupon. ok is false when the record has no such coupon.
+func CouponOf(rec *pnr.PNR, flight dcs.Key, document string) (number pnr.TicketNumber, coupon pnr.Coupon, ok bool) {
+	// A text that is no ticket number names no document of the record.
+	named, _, _ := pnr.ParseTicketCoupon(document)
+	t, c := couponOn(rec, named, segmentsOn(rec, flight))
+	if c == nil {
+		return pnr.TicketNumber{}, pnr.Coupon{}, false
+	}
+	return t.Number, *c, true
+}
+
 // couponOn is the coupon that a document has for the segments of a flight,
 // with its document. A coupon that was exchanged is not the passenger's
 // coupon any more: the coupon is then that of the document that was issued

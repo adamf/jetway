@@ -1116,3 +1116,46 @@ func TestTheCouponIsOnTheReissueThatHasIt(t *testing.T) {
 		t.Errorf("the coupons are %q, want EE OO C C", got)
 	}
 }
+
+// A display reads the coupon that a document has for a flight. ADAM's
+// ticket was reissued for the second flight: his coupon for BA0117 is
+// coupon 1 of the old document, checked in, and his coupon for BA0178 is
+// coupon 1 of 125-1000000041, open. A number that is no ticket number, a
+// document that the record does not have and a flight that the record is
+// not on have no coupon.
+func TestTheCouponThatADocumentHasForAFlight(t *testing.T) {
+	gw, _ := liftNode(t)
+	ctx := context.Background()
+	ownTrip(t, gw, "CPN021", "")
+	rec, _ := gw.Store.GetPNR(ctx, "CPN021")
+	old := rec.Tickets[0].Number
+	rec.Tickets[0].Coupons[0].Status, rec.Tickets[0].Coupons[1].Status = pnr.CouponCheckedIn, pnr.CouponExchanged
+	rec.Tickets = append(rec.Tickets, pnr.Ticket{Number: doc("1000000041"), PaxRef: 1, ExchangedFrom: &old,
+		Coupons: []pnr.Coupon{{Number: 1, SegmentRef: 2, Status: pnr.CouponOpen}}})
+	for _, c := range []struct {
+		flight   dcs.Key
+		document string
+		number   pnr.TicketNumber
+		coupon   int
+		status   pnr.CouponStatus
+		ok       bool
+	}{
+		{out117, "125-1000000001C1", doc("1000000001"), 1, pnr.CouponCheckedIn, true},
+		{back178, "125-1000000001C1", doc("1000000041"), 1, pnr.CouponOpen, true},
+		{out117, "NOTADOCUMENT", pnr.TicketNumber{}, 0, "", false},
+		{out117, "1259999999999", pnr.TicketNumber{}, 0, "", false},
+		{dcs.Key{Flight: "BA0999", Date: "16DEC"}, "1251000000001", pnr.TicketNumber{}, 0, "", false},
+	} {
+		number, coupon, ok := CouponOf(rec, c.flight, c.document)
+		if number != c.number || coupon.Number != c.coupon || coupon.Status != c.status || ok != c.ok {
+			t.Errorf("the coupon of %s for %s is coupon %d of %s at %q (%v), want coupon %d of %s at %q (%v)",
+				c.document, c.flight, coupon.Number, number, coupon.Status, ok, c.coupon, c.number, c.status, c.ok)
+		}
+	}
+	// The coupon is a copy: a display that changes it changes no record.
+	_, coupon, _ := CouponOf(rec, out117, "1251000000001")
+	coupon.Status = pnr.CouponFlown
+	if rec.Tickets[0].Coupons[0].Status != pnr.CouponCheckedIn {
+		t.Error("a change to the coupon that CouponOf gave changed the record")
+	}
+}

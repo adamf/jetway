@@ -173,7 +173,15 @@ a free source exists, it is used, and it has found bugs every time.
   for it without giving its EDIFACT form.
 - **Ticket control is EDIFACT only.** A teletype partner cannot be told a
   ticket covers their segment, because there is no equivalent message. Those
-  carriers land on the divergence queue at issuance instead.
+  carriers land on the divergence queue at issuance instead. A teletype
+  partner that issued a ticket cannot be told what became of its coupon at
+  the airport, and is a divergence too.
+- **A no-show's coupon stays open.** The node's own departure control gives
+  the coupon back as open. A carrier's own process that suspends it later is
+  not built.
+- **A conjunction ticket at the airport.** `ChangeCoupons` finds the coupon
+  on the document that departure control names, and on its reissues. It does
+  not look on the other documents of a conjunction set.
 - **No refund or exchange.** A carrier can report coupons as refunded or
   exchanged, and this node records the report. Originating either is a fares
   operation.

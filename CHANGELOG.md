@@ -5,6 +5,69 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
+## v0.1.NEXT — A carrier's own departure control changes the coupons of its tickets
+- A coupon was open from the sale until another carrier's ticket control
+  message changed it. A node that is a carrier's own reservation system had
+  no path from the carrier's own departure control to the coupons of the
+  carrier's own tickets. The coupon of a flown leg stayed open, and a refund
+  or an exchange took it. v0.1.125 let a refund name its segments, and
+  `Exchange` still put the open coupon of a flown leg into the new document.
+- `gateway.Gateway.ChangeCoupons` is the path of the node's own departure
+  control. It takes a record, a flight as `pkg/dcs` names it, and the ticket
+  numbers that departure control has, each with a new status. It writes the
+  record once for the passengers of 1 flight, with 1 event, and it reads the
+  record again when another writer changed it first, 5 times at the most.
+  `AirportCoupons` takes the passengers of a departure, and
+  `CouponStatusFor` gives the status of each place in it: accepted is `C`,
+  boarded is `L`, boarded on a flight that has left is `F`, and each other
+  place is `O`.
+- The 2 paths ask 1 rule. `moveCoupon` decides for a ticket control message
+  and for the node's own departure control: a carrier changes a coupon of a
+  segment that it operates, a status that is not published is not set, and
+  a final coupon does not move. A change to the status that a coupon has
+  changes nothing and is not refused. This changes 1 answer of the older
+  path: a second report that a coupon is flown was refused, and it is now
+  accepted with no change.
+- The flight says which coupon it is. Departure control has the ticket
+  number from its name list, and a reissue after the list makes the number
+  old. When the coupon of the document that is named was exchanged, the
+  coupon is that of the document that was issued in exchange.
+- A document that another party issued has `pnr.Ticket.AdvisedBy`, the
+  party that advised it: the party that a ticket control advice names, or
+  the carrier that a teletype advice is from. The gateway tells that party
+  what became of the coupon at the airport: `A` when departure control takes
+  the coupon, the final status, and `O` when the coupon is given back.
+  `CouponOptions.Peer` gives the link when the node is behind a switch. A
+  party that has no link, or a teletype link, is a divergence on the queue.
+- `Exchange` gives the new document a coupon for each live segment that the
+  passenger has no standing coupon for. A coupon that is not open stands:
+  checked in, lifted, flown or refunded. A passenger who had flown the first
+  leg had the flown coupon on the old document and an open coupon for the
+  same leg on the new one. A passenger who has an open coupon and no segment
+  to reissue it over is not exchanged. `Refund` took an open coupon and no
+  other before, and has a test with a flown and a checked-in coupon.
+- A ticket control message that comes down a network's link is from the
+  sender of its interchange. A node behind a switch refused each change,
+  because the network operates no segment, and addressed its answer to
+  nobody.
+- An advice of a document names its traveller: the `TIF` segment of the
+  request has the passenger of the document and no other. The carrier that
+  is told records the document against that passenger. It recorded each
+  document of a party against the first passenger. It records each coupon
+  of an advice against the next segment that it flies, and recorded them
+  all against 1 segment.
+- The bus has an event of the type `coupon` for each write of
+  `ChangeCoupons`, with the documents, the coupons and the statuses. It has
+  no `pnr` event for that write: a `pnr` event carries a copy of the record.
+- `store.Mem.FindPNRByDocument` compares the 2 parts of each number. It
+  made a string for each ticket of the store at each lookup, and each ticket
+  control message is 1 lookup.
+- An embedder that does not call `ChangeCoupons` has the coupons as before.
+  The statuses of each step and their sources are in docs/protocols.md. IATA
+  Resolution 722 was not read. The step at which the issuer hears `A`, the
+  door as the step that sets `F`, and a cancelled flight that gives each
+  coupon back are common practice as this project knows it.
+
 ## v0.1.125 — A passenger's contact is on the record, and the passenger is told of a change
 - A cancelled or retimed flight became a task on a queue, and nobody told
   the passenger. The record had no contact for operations either: a line

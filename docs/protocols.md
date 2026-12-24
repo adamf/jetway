@@ -126,13 +126,95 @@ The gateway uses ticket control as follows:
   divergence item for that carrier, because a ticket that the operating
   carrier does not know about exists only on this node.
 - An inbound request applies a coupon status change and answers. The gateway
-  refuses 2 changes. A coupon that is already at a final status cannot move,
-  because no follow-up is permitted on a final coupon. Also, **a carrier may
-  only touch a coupon that covers a segment it operates**. If any partner
-  could move any coupon, the document would have no value.
+  refuses 3 changes. **A carrier may only touch a coupon that covers a
+  segment it operates**. If any partner could move any coupon, the document
+  would have no value. A status that is not in the published list is not
+  set. A coupon that is already at a final status cannot move, because no
+  follow-up is permitted on a final coupon. A request that gives a coupon
+  the status that it has changes nothing and is not refused.
+- A link that names no carrier is a network. The carrier of a request that
+  comes down such a link is the sender of its interchange, and the answer is
+  addressed to that carrier.
 - A refusal travels in `ERC`. The gateway uppercases the reason to fit UNOA,
   which has no lowercase. If the gateway dropped the reason to make the
   message encode, the partner would not learn why it was refused.
+
+### The coupons at the airport (`pkg/gateway`)
+
+A carrier's own departure control changes the coupons of the passengers that
+it handles. `Gateway.ChangeCoupons` is its path. It takes a record, a flight
+as departure control names it, and the ticket numbers that departure control
+has with the new status of each. `Gateway.AirportCoupons` takes the
+passengers of a departure as `pkg/dcs` returns them, and gives each coupon the
+status of `CouponStatusFor`.
+
+Both paths ask 1 function, `moveCoupon`, which change is allowed: the path of
+a ticket control message and the path of the node's own departure control.
+The record is written once for the passengers of 1 flight, with 1 event. If
+another writer changed the record first, the gateway reads it again and makes
+the change on the newer record, 5 times at the most. A call that changes
+nothing writes nothing. The bus has an event of the type `coupon` for each
+write. It has no `pnr` event, because a `pnr` event carries a copy of the
+record.
+
+Departure control has the ticket number from its name list, and a reissue
+after the list makes that number old. The gateway therefore takes the flight
+to say which coupon it is. When the coupon of the document was exchanged, the
+coupon is the one of the document that was issued in exchange.
+
+The table gives the status of a coupon at each step. The second column is a
+ticket of the carrier that flies the leg, and it is also the flying carrier's
+own copy of another carrier's ticket. The third column is the document at
+the carrier or the system that issued it, when that is another party.
+
+| Step | The flying carrier's record | The issuer's document | Source |
+| --- | --- | --- | --- |
+| The sale | `O` open | `O` | The indicator: IATA's Airline Guide to EMD Implementation |
+| Check-in accepts the passenger | `C` checked in | `A` airport control | Travelport's table of statuses gives the 2 meanings. That the issuer hears `A` and not `C` is common practice as this project knows it |
+| The passenger boards | `L` lifted | `A` | Travelport's table: the passenger has boarded |
+| The flight leaves | `F` flown | `F` | Travelport's table: the journey is completed. That the door sets it is common practice as this project knows it |
+| The passenger does not come | `O` | `O` | Delta's agency page on its no-show policy: a later process of the carrier suspends the coupon, and until then it is open |
+| The passenger is offloaded or denied boarding after check-in | `O` | `O` | Travelport's page on British Airways, and Delta's agency page on a checked-in coupon: the coupon goes from checked in to open. Denied boarding as an offload is common practice as this project knows it |
+| The flight is cancelled after check-in | `O` | `O` | Common practice as this project knows it: departure control takes each passenger off |
+| The flight is put back | `O`, and check-in begins again | `O` | It follows from the rows above |
+
+The pages were read on 24 December 2026:
+
+- Travelport, "Electronic ticketing":
+  `support.travelport.com/webhelp/formats/Content/DocProd/Eticket.htm`
+- Travelport, "Electronic tickets":
+  `support.travelport.com/webhelp/smartpointcloud/Content/Learn/15IssueDocs/Etickets.htm`
+- Delta Professional, "Cancel Ticket Coupon Check-in Status" and "No Show
+  Policy", under
+  `pro.delta.com/content/agency/us/en/policy-library/reservations-and-ticketing/`
+- Intelisys, "Check and Display ET Coupon status in ameliaCheckin":
+  `intelisysaviation.atlassian.net/wiki/spaces/SDD/pages/9536814`. A
+  departure control system sends a ticket control request when it checks a
+  passenger in.
+
+IATA Resolution 722 and its attachments were not read: they are paid. The
+gateway does not set 3 statuses that a carrier can use here. `S` (suspended)
+is what Delta's page gives for the coupon of a no-show after the carrier's
+own process. `I` (irregular operations) is in Travelport's table for a
+carrier that keeps control of a coupon past the usual 48 hours. `G` is a
+coupon that was exchanged against a flight interruption manifest. A caller
+can set each of them with `ChangeCoupons`.
+
+A document that another party issued is on the record as that party advised
+it, and `pnr.Ticket.AdvisedBy` names the party. The gateway tells that party
+what became of the coupon with a `TKCREQ`: `A` when departure control takes
+the coupon, the final status, and `O` when the coupon is given back. It does
+not send each step between. A party that cannot be told is a divergence on
+the queue: the party has no link, or its link is a teletype link. Ticket
+control is an EDIFACT message, and a teletype link has no message for the
+status of a coupon.
+
+`Refund` and `Exchange` take an open coupon and no other. A coupon that is
+checked in, lifted or flown is not refunded and not exchanged. Travelport's
+table allows a refund and an exchange of a coupon under airport control, and
+this gateway does not. `Exchange` gives the new document a coupon for each
+live segment that the passenger has no standing coupon for: a flown leg
+stays on the old document.
 
 ## EMD (`pkg/pnr`, `pkg/gateway`)
 

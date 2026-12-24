@@ -116,6 +116,53 @@ approaches, and on that queue the sweeper cancels on expiry only when asked.
 `divergence` is the queue for every case where 2 systems' views of one booking
 are known to disagree.
 
+## Coupon
+
+A coupon's status is 1 of the 16 published indicators (`pkg/pnr`). `O` is
+open, 9 are interim and 6 are final. The diagram has the statuses that the
+gateway sets. [protocols.md](protocols.md#the-coupons-at-the-airport-pkggateway)
+gives the step of each and its source.
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    state "O — open" as O
+    state "A — airport control" as A
+    state "C — checked in" as C
+    state "L — lifted" as L
+    state "F — flown" as F
+    state "R — refunded" as R
+    state "E — exchanged" as E
+
+    [*] --> O: issued
+    O --> C: check-in accepts
+    C --> L: the gate
+    L --> F: the door closes
+    O --> F: the door, for a node that writes once
+    C --> O: offloaded, denied boarding, flight cancelled
+    L --> O: offloaded, flight cancelled
+    O --> A: the issuer hears that another carrier has the coupon
+    A --> F: the issuer hears that it was flown
+    A --> O: the issuer hears that it was given back
+    O --> R: Refund
+    O --> E: Exchange, with a coupon in the new document
+    F --> F: a late message changes nothing
+```
+
+One function decides each change, for a ticket control message and for the
+node's own departure control:
+
+- **A carrier changes a coupon of a segment that it operates**, and no
+  other.
+- **A status that is not published is not set.**
+- **A final coupon does not move.** A flown coupon does not go back to open
+  by a late message. A message that gives a coupon the status that it has
+  changes nothing and is not refused.
+- **Interim statuses move freely.** A checked-in coupon goes back to open
+  when the passenger is offloaded.
+
+`Refund` and `Exchange` take a coupon at `O` and no other.
+
 ## Passenger, at departure control
 
 ```mermaid
