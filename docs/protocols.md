@@ -170,7 +170,7 @@ the carrier or the system that issued it, when that is another party.
 | Step | The flying carrier's record | The issuer's document | Source |
 | --- | --- | --- | --- |
 | The sale | `O` open | `O` | The indicator: IATA's Airline Guide to EMD Implementation |
-| Check-in accepts the passenger | `C` checked in | `A` airport control | Travelport's table of statuses gives the 2 meanings. That the issuer hears `A` and not `C` is common practice as this project knows it |
+| Check-in accepts the passenger | `C` checked in | `A` airport control | Travelport's table of statuses gives the 2 meanings. The help text that the blog reproduces has a ticket that BA validated with a coupon under AF's airport control. That the issuer hears `A` at check-in, and not `C`, is common practice as this project knows it |
 | The passenger boards | `L` lifted | `A` | Travelport's table: the passenger has boarded |
 | The flight leaves | `F` flown | `F` | Travelport's table: the journey is completed. That the door sets it is common practice as this project knows it |
 | The passenger does not come | `O` | `O` | Delta's agency page on its no-show policy: a later process of the carrier suspends the coupon, and until then it is open |
@@ -191,6 +191,15 @@ The pages were read on 24 December 2026:
   `intelisysaviation.atlassian.net/wiki/spaces/SDD/pages/9536814`. A
   departure control system sends a ticket control request when it checks a
   passenger in.
+- A blog, "How to understand e-ticket coupon":
+  `gdsmastery.blogspot.com/p/how-to-understand-e-ticket-coupon.html`. It
+  reproduces a distribution system's help text on the statuses. The text
+  says that a coupon is exchanged or refunded from `O`, and that the
+  functions on a coupon at `A`, `C`, `I` or `L` are for the airline that
+  has airport control of it.
+
+Each page was read through a tool that gives a summary of the page, and
+not as its source.
 
 IATA Resolution 722 and its attachments were not read: they are paid. The
 gateway does not set 3 statuses that a carrier can use here. `S` (suspended)
@@ -212,7 +221,7 @@ status of a coupon.
 `Refund` and `Exchange` take an open coupon and no other. A coupon that is
 checked in, lifted or flown is not refunded and not exchanged. Travelport's
 table allows a refund and an exchange of a coupon under airport control, and
-this gateway does not. `Exchange` gives the new document a coupon for each
+this gateway does not: the help text of the blog asks for `O`. `Exchange` gives the new document a coupon for each
 live segment that the passenger has no standing coupon for: a flown leg
 stays on the old document.
 
