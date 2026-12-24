@@ -5,7 +5,7 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
-## v0.1.NEXT — A carrier's own departure control changes the coupons of its tickets
+## v0.1.126 — A carrier's own departure control changes the coupons of its tickets
 - A coupon was open from the sale until another carrier's ticket control
   message changed it. A node that is a carrier's own reservation system had
   no path from the carrier's own departure control to the coupons of the

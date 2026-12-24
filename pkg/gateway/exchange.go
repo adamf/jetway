@@ -35,7 +35,7 @@ var ErrNothingToExchange = errors.New("gateway: record has nothing to exchange")
 // The new document has a coupon for each live segment that the passenger
 // has no standing coupon for. A coupon that is not open stands where it
 // is: checked in, lifted, flown or refunded, its segment has no coupon in
-// the new document. Until v0.1.NEXT the new document had a coupon for each
+// the new document. Until v0.1.126 the new document had a coupon for each
 // live segment. A passenger who had flown the first leg had the flown
 // coupon on the old document, and an open coupon for the same leg on the
 // new one. A passenger who has an open coupon and no segment to reissue it

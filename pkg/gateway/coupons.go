@@ -16,7 +16,7 @@ import (
 
 // The coupons at the airport.
 //
-// A coupon is open from the sale. Until v0.1.NEXT only another carrier's
+// A coupon is open from the sale. Until v0.1.126 only another carrier's
 // ticket control message changed it. A node that is a carrier's own
 // reservation system, with the carrier's own departure control beside it,
 // had no word that a passenger of its own ticket had checked in, boarded or

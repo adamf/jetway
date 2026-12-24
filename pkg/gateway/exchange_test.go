@@ -58,7 +58,7 @@ func covered(t *testing.T, gw *Gateway, locator string) string {
 // BA0999 is sold in its place.
 //
 // The exchange marks coupon 2 exchanged, and the new document has 1
-// coupon, for BA0999: "1F 2E, 3O". Until v0.1.NEXT the new document had 2
+// coupon, for BA0999: "1F 2E, 3O". Until v0.1.126 the new document had 2
 // coupons, 1 of them an open coupon for the flight that the passenger had
 // flown: "1F 2E, 1O 3O".
 func TestAnExchangeLeavesAFlownLegOnTheOldDocument(t *testing.T) {

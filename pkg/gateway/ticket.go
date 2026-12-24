@@ -405,7 +405,7 @@ func (g *Gateway) applyTicketControl(ctx context.Context, peer *Peer, msg *store
 	// The carrier that says so is the carrier of the link. A link that
 	// names no carrier is a network, and the carrier is then the sender of
 	// the interchange, as for the answer to a through check-in. Until
-	// v0.1.NEXT a node behind a switch refused each change, because the
+	// v0.1.126 a node behind a switch refused each change, because the
 	// network operates no segment, and addressed its answer to nobody.
 	peer = sayerOf(peer, dec)
 
@@ -600,7 +600,7 @@ func (g *Gateway) changeCoupons(ctx context.Context, rec *pnr.PNR, ticketIdx int
 //
 // A coupon that has the status already is not changed, and that is no
 // refusal: a second report that a coupon is flown says nothing new. Until
-// v0.1.NEXT a carrier that gave a final coupon the status that it had was
+// v0.1.126 a carrier that gave a final coupon the status that it had was
 // refused, and the refusal is a divergence on the carrier's queue.
 func moveCoupon(rec *pnr.PNR, c *pnr.Coupon, want pnr.CouponStatus, carrier string) (changed bool, refusal string) {
 	if seg := segmentByRef(rec, c.SegmentRef); seg != nil && operatorOf(seg) != carrier {
@@ -734,7 +734,7 @@ func (g *Gateway) recordAdvice(ctx context.Context, peer *Peer, msg *store.Messa
 	// segment for a coupon. The coupons are in the order of the trip, and
 	// so are the segments: each coupon is of the next segment that this
 	// node's carrier flies and that no coupon of the document has yet.
-	// Until v0.1.NEXT each coupon was recorded against 1 segment.
+	// Until v0.1.126 each coupon was recorded against 1 segment.
 	taken := map[int]bool{}
 	for _, c := range tc.Coupons {
 		ref := g.nextOwnSegment(rec, taken)
