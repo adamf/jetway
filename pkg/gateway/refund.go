@@ -54,7 +54,7 @@ var ErrNothingToRefund = errors.New("gateway: record has no open coupon to refun
 // A coupon is open until something lifts it. A node that has no departure
 // control for a flight has no word that the passenger flew, and the
 // coupon of that leg is open after the flight. A caller that refunds 1
-// leg of a journey names its segments in the options: the refund is then
+// leg of a trip names its segments in the options: the refund is then
 // of the coupons of those segments, and of no other.
 func (g *Gateway) Refund(ctx context.Context, locator string, opts RefundOptions) (*pnr.PNR, error) {
 	ctx, span := telemetry.Start(ctx, "jetway.ticket.refund", telemetry.AttrLocator.String(locator))
