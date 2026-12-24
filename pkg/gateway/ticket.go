@@ -360,12 +360,9 @@ func (g *Gateway) sendTicketControl(ctx context.Context, rec *pnr.PNR, t pnr.Tic
 
 // travellerRecord is the record as an advice of 1 document carries it: with
 // the passenger of the document, and no other. The carrier that is told
-// then knows whose document it is. A record with 1 passenger, or with a
-// document of no passenger of the record, is given as it is.
+// then knows whose document it is. A record with a document of no
+// passenger of the record is given as it is.
 func travellerRecord(rec *pnr.PNR, t pnr.Ticket) *pnr.PNR {
-	if len(rec.Passengers) < 2 {
-		return rec
-	}
 	for _, px := range rec.Passengers {
 		if px.Ref == t.PaxRef {
 			one := *rec
@@ -595,25 +592,29 @@ func (g *Gateway) changeCoupons(ctx context.Context, rec *pnr.PNR, ticketIdx int
 // path that changes a coupon asks it: a carrier's ticket control message,
 // and the node's own departure control (ChangeCoupons).
 //
-// It refuses 3 changes. A coupon at a final status does not move, because
-// no follow-up is permitted on one: a flown coupon does not go back to open
-// by a late message. A status that is not in the published list is not set.
-// And a carrier changes only a coupon of a segment that it operates. A
-// coupon that has the status already is not changed, and that is no
-// refusal.
+// It refuses 3 changes. A carrier changes only a coupon of a segment that
+// it operates. A status that is not in the published list is not set. And
+// a coupon at a final status does not move, because no follow-up is
+// permitted on one: a flown coupon does not go back to open by a late
+// message.
+//
+// A coupon that has the status already is not changed, and that is no
+// refusal: a second report that a coupon is flown says nothing new. Until
+// v0.1.NEXT a carrier that gave a final coupon the status that it had was
+// refused, and the refusal is a divergence on the carrier's queue.
 func moveCoupon(rec *pnr.PNR, c *pnr.Coupon, want pnr.CouponStatus, carrier string) (changed bool, refusal string) {
-	if c.Status.Final() {
-		return false, fmt.Sprintf("coupon %d is %s (%s) and no follow-up is permitted",
-			c.Number, c.Status, c.Status.Meaning())
+	if seg := segmentByRef(rec, c.SegmentRef); seg != nil && operatorOf(seg) != carrier {
+		return false, fmt.Sprintf("%s does not operate the segment coupon %d covers", carrier, c.Number)
 	}
 	if want.Class() == pnr.ClassUnknown {
 		return false, fmt.Sprintf("coupon status %q is not in the published list", want)
 	}
-	if seg := segmentByRef(rec, c.SegmentRef); seg != nil && operatorOf(seg) != carrier {
-		return false, fmt.Sprintf("%s does not operate the segment coupon %d covers", carrier, c.Number)
-	}
 	if c.Status == want {
 		return false, ""
+	}
+	if c.Status.Final() {
+		return false, fmt.Sprintf("coupon %d is %s (%s) and no follow-up is permitted",
+			c.Number, c.Status, c.Status.Meaning())
 	}
 	c.Status = want
 	return true, ""
@@ -637,7 +638,7 @@ func operates(peer *Peer, seg *pnr.Segment) bool {
 // none is a network: the carrier is then the sender of the interchange, and
 // the answer goes back down the same link addressed to it.
 func sayerOf(peer *Peer, dec *decoded) *Peer {
-	if peer.Carrier != "" || dec.EdifactSender == "" {
+	if peer.Carrier != "" {
 		return peer
 	}
 	p := *peer
@@ -716,7 +717,7 @@ func (g *Gateway) recordAdvice(ctx context.Context, peer *Peer, msg *store.Messa
 	now := g.now()
 	expected := rec.Version
 	t := pnr.Ticket{
-		Number: tc.Number, IssuedAt: now, IssuedBy: tc.Party, AdvisedBy: adviserOf(peer, tc),
+		Number: tc.Number, IssuedAt: now, IssuedBy: tc.Party, AdvisedBy: tc.Party,
 	}
 	if len(rec.Passengers) > 0 {
 		t.PaxRef = rec.Passengers[0].Ref
@@ -759,21 +760,10 @@ func (g *Gateway) recordAdvice(ctx context.Context, peer *Peer, msg *store.Messa
 	return nil
 }
 
-// adviserOf is the party that an advice of a document is from: the party
-// that the message names, or the carrier of the link.
-func adviserOf(peer *Peer, tc *padis.TicketControl) string {
-	if tc.Party != "" {
-		return tc.Party
-	}
-	return peer.Carrier
-}
-
 // travellerOf is the passenger of the record that an advice names as the
-// traveller of its document, by the reference of the passenger.
+// traveller of its document, by the reference of the passenger. An advice
+// that names no traveller matches none: a passenger has a surname.
 func travellerOf(rec *pnr.PNR, tc *padis.TicketControl) (int, bool) {
-	if tc.Surname == "" {
-		return 0, false
-	}
 	for _, px := range rec.Passengers {
 		if strings.EqualFold(px.Surname, tc.Surname) && strings.EqualFold(px.Given+px.Title, tc.Given) {
 			return px.Ref, true
@@ -782,12 +772,12 @@ func travellerOf(rec *pnr.PNR, tc *padis.TicketControl) (int, bool) {
 	return 0, false
 }
 
-// nextOwnSegment is the reference of the first live air segment that this
+// nextOwnSegment is the reference of the first live segment that this
 // node's carrier flies and that taken does not have, or 0.
 func (g *Gateway) nextOwnSegment(rec *pnr.PNR, taken map[int]bool) int {
 	for i := range rec.Segments {
 		sg := &rec.Segments[i]
-		if sg.Type != pnr.SegmentAir || sg.Status == "XX" || taken[sg.Ref] {
+		if sg.Status == "XX" || taken[sg.Ref] {
 			continue
 		}
 		if strings.EqualFold(operatorOf(sg), g.Identity.Designator) {

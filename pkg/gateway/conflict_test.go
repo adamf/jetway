@@ -122,6 +122,13 @@ func TestAnAdvisedTicketIsRecordedAfterAnotherWriter(t *testing.T) {
 	if len(after.Tickets) != 1 || after.Tickets[0].Number.Compact() != number.Compact() || after.Tickets[0].IssuedBy != "1V" {
 		t.Errorf("the booking has the documents %+v, want 1: %s issued by 1V", after.Tickets, number)
 	}
+	// The party that advised it is the party that the message names, and
+	// not the carrier of the link. This node flies no segment of the
+	// booking: the coupon is recorded against the first segment that the
+	// link's carrier flies.
+	if tk := after.Tickets[0]; tk.AdvisedBy != "1V" || len(tk.Coupons) != 1 || tk.Coupons[0].SegmentRef != 1 {
+		t.Errorf("the document is advised by %q with the coupons %+v, want 1V and 1 coupon of segment 1", tk.AdvisedBy, tk.Coupons)
+	}
 	if !holds(after, "1S", "OTHER1") || !holds(after, "1V", "ISS999") {
 		t.Errorf("the booking lost a locator: %+v, want the issuer's and the other writer's", after.Locators)
 	}

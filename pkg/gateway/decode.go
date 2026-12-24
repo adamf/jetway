@@ -144,7 +144,7 @@ func (d *decoded) applyTo(rec *pnr.PNR, peer *Peer, at time.Time) []change {
 			from = d.TypeB.Origin.Carrier
 		}
 		for i := had; i < len(rec.Tickets); i++ {
-			if rec.Tickets[i].AdvisedBy == "" && !strings.EqualFold(from, d.self) {
+			if !strings.EqualFold(from, d.self) {
 				rec.Tickets[i].AdvisedBy = from
 			}
 		}

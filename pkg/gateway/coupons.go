@@ -176,9 +176,10 @@ func (g *Gateway) ChangeCoupons(ctx context.Context, locator string, flight dcs.
 	return nil, fmt.Errorf("gateway: gave up changing the coupons of %s after %d attempts: %w", locator, maxAttempts, lastErr)
 }
 
-// segmentsOn is the references of a record's air segments on a flight as
-// departure control names it, the live ones first. A cancelled segment is
-// among them: the coupon of a passenger who was checked in goes back to
+// segmentsOn is the references of a record's segments on a flight as
+// departure control names it: the flight, its date, and its boarding point
+// when the key has one. The live segments are first. A cancelled segment
+// is among them: the coupon of a passenger who was checked in goes back to
 // open when the flight is cancelled, and the segment can be cancelled by
 // then.
 func segmentsOn(rec *pnr.PNR, flight dcs.Key) []int {
@@ -186,10 +187,7 @@ func segmentsOn(rec *pnr.PNR, flight dcs.Key) []int {
 	want := store.NormaliseFlightKey(flight.Flight)
 	for i := range rec.Segments {
 		sg := &rec.Segments[i]
-		if sg.Type != pnr.SegmentAir || store.NormaliseFlightKey(sg.Carrier+sg.FlightNum) != want {
-			continue
-		}
-		if flight.Date != "" && !strings.EqualFold(sg.WireDate, flight.Date) {
+		if store.NormaliseFlightKey(sg.Carrier+sg.FlightNum) != want || !strings.EqualFold(sg.WireDate, flight.Date) {
 			continue
 		}
 		if flight.Board != "" && !strings.EqualFold(sg.Board, flight.Board) {
@@ -236,24 +234,24 @@ func couponOn(rec *pnr.PNR, number pnr.TicketNumber, refs []int) (*pnr.Ticket, *
 }
 
 // reissueOf is the document that was issued in exchange for another: the
-// one with a coupon for the segments when the exchange made several.
+// one with a coupon for the segments when it has one. A document with no
+// such coupon is given too, and the reissue of that one is asked next: a
+// passenger who was moved 2 times has the coupon 2 reissues on.
 func reissueOf(rec *pnr.PNR, number pnr.TicketNumber, refs []int) *pnr.Ticket {
-	var first *pnr.Ticket
+	var other *pnr.Ticket
 	for i := range rec.Tickets {
 		t := &rec.Tickets[i]
 		if t.ExchangedFrom == nil || *t.ExchangedFrom != number {
 			continue
 		}
+		other = t
 		for _, ref := range refs {
 			if t.CouponFor(ref) != nil {
 				return t
 			}
 		}
-		if first == nil {
-			first = t
-		}
 	}
-	return first
+	return other
 }
 
 // issuerHears is the status that the party that issued a document is told

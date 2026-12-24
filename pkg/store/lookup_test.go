@@ -64,13 +64,18 @@ func TestFindPNRByDocumentSearchesEveryRecord(t *testing.T) {
 		}
 
 		// A document nobody issued must be absent, not merely unreached, so a
-		// caller can tell "not ours" from "we did not look hard enough".
-		missing, err := s.FindPNRByDocument(ctx, "1259999999999")
-		if err != nil {
-			t.Fatalf("FindPNRByDocument (absent): %v", err)
-		}
-		if missing != nil {
-			t.Errorf("found %q for a document that was never issued", missing.RecordLocator)
+		// caller can tell "not ours" from "we did not look hard enough". The
+		// whole number is compared: the serial of another airline's
+		// document, the airline of another serial, and a part of the
+		// number are each no document.
+		for _, absent := range []string{"1259999999999", "0011234567890", "1251234567891", "125123456789", "12512345678900", ""} {
+			missing, err := s.FindPNRByDocument(ctx, absent)
+			if err != nil {
+				t.Fatalf("FindPNRByDocument (absent): %v", err)
+			}
+			if missing != nil {
+				t.Errorf("found %q for the document %q, which was never issued", missing.RecordLocator, absent)
+			}
 		}
 	})
 }

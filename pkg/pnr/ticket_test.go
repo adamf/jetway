@@ -25,6 +25,41 @@ func TestTicketNumberParseAndRender(t *testing.T) {
 	}
 }
 
+// A name list gives a ticket number with the coupon after the letter C.
+// Departure control has the text as the list wrote it.
+func TestTicketNumberWithItsCoupon(t *testing.T) {
+	for in, coupon := range map[string]int{
+		"1251234567890C2": 2, "125-1234567890C1": 1, " 125-1234567890c4 ": 4, "1251234567890": 0, "125-1234567890": 0,
+	} {
+		n, c, err := ParseTicketCoupon(in)
+		if err != nil || n.Compact() != "1251234567890" || c != coupon {
+			t.Errorf("ParseTicketCoupon(%q) = %s coupon %d, %v; want 125-1234567890 coupon %d", in, n, c, err, coupon)
+		}
+	}
+	// A document has 4 coupons at most, and they are numbered from 1.
+	for _, bad := range []string{"1251234567890C0", "1251234567890C5", "1251234567890C", "1251234567890CX", "12512345678C1", "C1", ""} {
+		if n, c, err := ParseTicketCoupon(bad); err == nil {
+			t.Errorf("ParseTicketCoupon(%q) = %s coupon %d, want an error", bad, n, c)
+		}
+	}
+}
+
+// A document's coupon for a segment.
+func TestTheCouponOfADocumentForASegment(t *testing.T) {
+	tk := Ticket{Coupons: []Coupon{{Number: 1, SegmentRef: 4}, {Number: 2, SegmentRef: 7}}}
+	if c := tk.CouponFor(7); c == nil || c.Number != 2 {
+		t.Errorf("the coupon for segment 7: %+v, want coupon 2", c)
+	}
+	if c := tk.CouponFor(5); c != nil {
+		t.Errorf("the coupon for a segment that the document does not cover: %+v", c)
+	}
+	// The coupon is the document's own, and not a copy.
+	tk.CouponFor(4).Status = CouponFlown
+	if tk.Coupons[0].Status != CouponFlown {
+		t.Error("a change to the coupon that CouponFor gave did not change the document")
+	}
+}
+
 func TestCheckDigit(t *testing.T) {
 	// 123456789 mod 7 = 1
 	if d, err := CheckDigit("123456789"); err != nil || d != 1 {
