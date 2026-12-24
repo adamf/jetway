@@ -489,6 +489,110 @@ func TestTCPClosesLinkWhenAMessageIsRefused(t *testing.T) {
 	waitFor(t, ctx, func() bool { return len(tcp.Peers()) == 0 })
 }
 
+// A peer has 1 link, and the connection that the listener accepted last
+// has it, whichever of 2 connections says who it is last.
+//
+// Connection A is opened and says nothing. Connection B is opened after
+// it, says that it is BA, and sends a message: B has the link. A then
+// says that it is BA too. A is the older connection: it is closed, its
+// message is not taken, and B still has the link in both directions.
+// Until v0.1.124 A took the link and B was closed.
+//
+// Connection C is then opened and says that it is BA. C is the newest: it
+// takes the link, and B is closed.
+func TestAnOlderConnectionDoesNotTakeTheLinkFromANewerOne(t *testing.T) {
+	tcp, err := NewTCP(config.Ingress{
+		Name: "link-net", Type: "tcp", Addr: "127.0.0.1:0",
+		Framing:  config.Framing{Kind: "length_prefix", HeaderBytes: 4},
+		Identify: config.Identify{ByHello: true},
+	}, testLog())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tcp.Listen(); err != nil {
+		t.Fatal(err)
+	}
+	defer tcp.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	got := make(chan Message, 8)
+	go tcp.Start(ctx, func(ctx context.Context, m Message) (Receipt, error) { //nolint:errcheck
+		got <- m
+		return Receipt{ID: "m"}, nil
+	})
+	f, _ := FramerFor(config.Framing{Kind: "length_prefix", HeaderBytes: 4})
+	dial := func() net.Conn {
+		t.Helper()
+		conn, err := net.Dial("tcp", tcp.Addr())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { conn.Close() })
+		return conn
+	}
+	hello := func(conn net.Conn, text string) {
+		t.Helper()
+		var buf bytes.Buffer
+		h, _ := json.Marshal(transport.Hello{Peer: "BA", Role: "carrier"})
+		f.WriteFrame(&buf, h)            //nolint:errcheck
+		f.WriteFrame(&buf, []byte(text)) //nolint:errcheck
+		if _, err := conn.Write(buf.Bytes()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	taken := func(want string) {
+		t.Helper()
+		select {
+		case m := <-got:
+			if m.Peer != "BA" || string(m.Raw) != want {
+				t.Fatalf("the gateway took %q from %s, want %q from BA", m.Raw, m.Peer, want)
+			}
+		case <-ctx.Done():
+			t.Fatalf("the gateway did not take %q", want)
+		}
+	}
+	closed := func(conn net.Conn, which string) {
+		t.Helper()
+		conn.SetReadDeadline(time.Now().Add(5 * time.Second)) //nolint:errcheck
+		if b, err := io.ReadAll(conn); err != nil || len(b) != 0 {
+			t.Fatalf("connection %s is closed by the gateway with nothing sent: read %q, %v", which, b, err)
+		}
+	}
+	reads := func(conn net.Conn, want string) {
+		t.Helper()
+		conn.SetReadDeadline(time.Now().Add(5 * time.Second)) //nolint:errcheck
+		raw, err := f.ReadFrame(newReader(conn))
+		if err != nil || string(raw) != want {
+			t.Fatalf("the link carries %q to the peer: read %q, %v", want, raw, err)
+		}
+	}
+
+	a := dial()
+	b := dial()
+	hello(b, "FROM B")
+	taken("FROM B")
+	hello(a, "FROM A")
+	closed(a, "A")
+	if err := tcp.Send(ctx, "BA", []byte("TO BA")); err != nil {
+		t.Fatalf("the link of BA is up: %v", err)
+	}
+	reads(b, "TO BA")
+	if err := f.WriteFrame(b, []byte("AGAIN FROM B")); err != nil {
+		t.Fatal(err)
+	}
+	// The message of A was not taken: the next message is the second of B.
+	taken("AGAIN FROM B")
+
+	c := dial()
+	hello(c, "FROM C")
+	taken("FROM C")
+	closed(b, "B")
+	if err := tcp.Send(ctx, "BA", []byte("TO BA AGAIN")); err != nil {
+		t.Fatalf("the link of BA is up: %v", err)
+	}
+	reads(c, "TO BA AGAIN")
+}
+
 func TestTCPRefusesUnidentifiedConnection(t *testing.T) {
 	tcp, err := NewTCP(config.Ingress{
 		Name: "link", Type: "tcp", Addr: "127.0.0.1:0",

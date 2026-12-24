@@ -95,6 +95,9 @@ type session struct {
 	framer framer
 	out    *transport.Outbox
 	limit  *bucket
+	// seq is the place of the session's connection in the order in which
+	// the listener accepted its connections.
+	seq uint64
 }
 
 // bucket is a token bucket: rate tokens a second, burst tokens deep. wait
@@ -246,6 +249,8 @@ func (t *TCP) Start(ctx context.Context, h Handler) error {
 	}
 	go func() { <-ctx.Done(); ln.Close() }()
 
+	// seq counts the connections in the order in which they are accepted.
+	var seq uint64
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
@@ -267,14 +272,15 @@ func (t *TCP) Start(ctx context.Context, h Handler) error {
 			continue
 		}
 		t.conns.Add(1)
-		go func() {
+		seq++
+		go func(seq uint64) {
 			defer t.conns.Add(-1)
-			t.serve(ctx, conn, h)
-		}()
+			t.serve(ctx, conn, h, seq)
+		}(seq)
 	}
 }
 
-func (t *TCP) serve(ctx context.Context, conn net.Conn, h Handler) {
+func (t *TCP) serve(ctx context.Context, conn net.Conn, h Handler, seq uint64) {
 	defer conn.Close()
 	// Shutdown closes the socket under a blocked read, so no session
 	// outlives the listener.
@@ -340,9 +346,26 @@ func (t *TCP) serve(ctx context.Context, conn net.Conn, h Handler) {
 
 	sess := newSession(conn, t.framer, t.log, peer, t.NoWait, t.OutboxDepth)
 	sess.limit = t.limitFor(peer)
+	sess.seq = seq
 	defer sess.out.Close()
+	// A peer has 1 link, and a connection that comes later takes it: a
+	// peer that connects again has given the old connection up. Later is
+	// by the order in which the listener accepted the 2, and not by which
+	// of them was identified last. A connection is identified after its
+	// handshake or its hello, on a goroutine of its own, and an older one
+	// can be identified after a newer one. Until v0.1.124 it then closed
+	// the newer link: a connection that was opened and closed with nothing
+	// said, from a peer that is known by its network, could end the link
+	// that the peer was using.
 	t.mu.Lock()
 	if prev := t.sessions[peer]; prev != nil {
+		if prev.seq > seq {
+			t.mu.Unlock()
+			t.log.Info("an older connection does not take the link from a newer one", "peer", peer, "remote", remote)
+			metrics.Counter("jetway_ingress_rejected_total", "connections refused before any message",
+				metrics.Labels{"ingress": t.name, "reason": "older_connection"})
+			return
+		}
 		prev.close()
 	}
 	t.sessions[peer] = sess

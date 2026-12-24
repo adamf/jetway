@@ -5,6 +5,22 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
+## v0.1.124 — The connection that came last has a peer's link
+- A peer has 1 link on a TCP listener, and a connection that comes later
+  takes it. The listener identified each connection on a goroutine of its
+  own, after the handshake or the hello, and the connection that was
+  identified last took the link. An older connection could be identified
+  after a newer one, and it then closed the newer one. A connection that
+  was opened and closed with nothing said, from a peer that the listener
+  knows by its network, could end the link that the peer was using. The
+  CI run of v0.1.123 failed that way: a test opens a connection to see
+  that the listener is up, closes it, and opens its link, and the first
+  connection closed the second. The link now goes to the connection that
+  the listener accepted last. An older connection that is identified
+  after a newer one is closed, and
+  `jetway_ingress_rejected_total` counts it with the reason
+  `older_connection`.
+
 ## v0.1.123 — A result of departure control has passengers of its own
 - Departure control gave its callers its own records of the passengers.
   `Accept`, `AcceptGoShow`, `CloseCheckIn`, `CloseFlight`, `CancelFlight`
