@@ -33,6 +33,27 @@ func ParseTicketNumber(s string) (TicketNumber, error) {
 	return TicketNumber{AirlineCode: m[1], Serial: m[2]}, nil
 }
 
+// ParseTicketCoupon reads a document number as departure control has it
+// from a name list: the number in the hyphenated or the solid form, and
+// then, when the list gave it, the letter C and the number of the coupon
+// (1251234567890C2). The coupon is 0 when the text has none.
+func ParseTicketCoupon(s string) (TicketNumber, int, error) {
+	s = strings.ToUpper(strings.TrimSpace(s))
+	coupon := 0
+	if i := strings.LastIndexByte(s, 'C'); i >= 0 {
+		n, err := strconv.Atoi(s[i+1:])
+		if err != nil || n < 1 || n > MaxCoupons {
+			return TicketNumber{}, 0, fmt.Errorf("pnr: %q does not end in a coupon number from 1 to %d", s, MaxCoupons)
+		}
+		s, coupon = s[:i], n
+	}
+	t, err := ParseTicketNumber(s)
+	if err != nil {
+		return TicketNumber{}, 0, err
+	}
+	return t, coupon, nil
+}
+
 // String renders the conventional hyphenated form, e.g. "125-1234567890".
 func (t TicketNumber) String() string {
 	if t.AirlineCode == "" && t.Serial == "" {
@@ -274,6 +295,22 @@ type Ticket struct {
 	// for -- a reissue after a schedule change or a change of plans --
 	// which settlement reports as the original issue behind the new one.
 	ExchangedFrom *TicketNumber `json:"exchanged_from,omitempty"`
+	// AdvisedBy is the party that told this node of the document: the
+	// carrier or the system that issued it and holds its record. It is
+	// empty on a document that this node issued. A node that flies a
+	// coupon of such a document tells this party what became of it.
+	AdvisedBy string `json:"advised_by,omitempty"`
+}
+
+// CouponFor is the document's coupon for a segment, or nil. A document has
+// 1 coupon for a segment at most.
+func (t *Ticket) CouponFor(segmentRef int) *Coupon {
+	for i := range t.Coupons {
+		if t.Coupons[i].SegmentRef == segmentRef {
+			return &t.Coupons[i]
+		}
+	}
+	return nil
 }
 
 // Refunded reports whether the document has been refunded: at least one

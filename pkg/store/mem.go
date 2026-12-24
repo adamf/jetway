@@ -753,9 +753,17 @@ func (s *Mem) FindPNRByDocument(ctx context.Context, compactNumber string) (*pnr
 	defer s.mu.RUnlock()
 	// Every record, not a recent prefix: a document issued months ago is still
 	// a document, and answering "not found" for it would be a lie.
+	//
+	// The 2 parts of each number are compared with the 2 parts of the number
+	// that is asked for. The number of each ticket was made into a string to
+	// compare: a store of 100,000 records made 200,000 strings for each
+	// lookup, with the lock held, and each ticket control message is 1
+	// lookup.
 	for _, p := range s.pnrs {
-		for _, t := range p.Tickets {
-			if t.Number.Compact() == compactNumber {
+		for i := range p.Tickets {
+			n := &p.Tickets[i].Number
+			if k := len(n.AirlineCode); k+len(n.Serial) == len(compactNumber) &&
+				compactNumber[k:] == n.Serial && compactNumber[:k] == n.AirlineCode {
 				return clonePNR(p), nil
 			}
 		}

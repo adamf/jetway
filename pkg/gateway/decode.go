@@ -130,10 +130,23 @@ func (d *decoded) applyTo(rec *pnr.PNR, peer *Peer, at time.Time) []change {
 		if d.Airimp == nil {
 			return nil
 		}
+		had := len(rec.Tickets)
 		for _, c := range airimp.Apply(rec, d.Airimp, airimp.ApplyOptions{
 			ReceivedAt: at, Party: peer.Carrier, Inbound: true, Self: d.self,
 		}) {
 			out = append(out, change{c.Op, c.Detail})
+		}
+		// A document that the message brought is one that its sender
+		// advised: the carrier of the link, or on a network's link the
+		// carrier of the address that the message is from.
+		from := peer.Carrier
+		if from == "" && d.TypeB != nil {
+			from = d.TypeB.Origin.Carrier
+		}
+		for i := had; i < len(rec.Tickets); i++ {
+			if rec.Tickets[i].AdvisedBy == "" && !strings.EqualFold(from, d.self) {
+				rec.Tickets[i].AdvisedBy = from
+			}
 		}
 		if rec.Origin.Party == "" {
 			rec.Origin.Party = peer.Carrier

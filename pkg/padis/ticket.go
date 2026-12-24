@@ -62,6 +62,11 @@ type TicketControl struct {
 	Refusal string
 	// Locator is the sender's record locator, where they gave one.
 	Locator string
+	// Surname and Given name the traveller of the document, when the
+	// message names 1 traveller and no more: the given name with its title,
+	// as the TIF segment carries it. They are empty when the message names
+	// several travellers or none.
+	Surname, Given string
 }
 
 // Describe renders the message as one line of operator-facing text.
@@ -187,6 +192,11 @@ func ParseTicketControl(m edifact.Message) (*TicketControl, error) {
 	}
 	if rci, ok := m.First("RCI"); ok {
 		t.Locator = rci.Get(0, 1)
+	}
+	// 1 TIF segment with 1 name is the traveller of the document. A message
+	// with the names of a whole party does not say whose document it is.
+	if tifs := m.Find("TIF"); len(tifs) == 1 && len(tifs[0].Elements) == 2 {
+		t.Surname, t.Given = tifs[0].Get(0, 0), tifs[0].Get(1, 0)
 	}
 	if erc, ok := m.First(TagERC); ok {
 		t.Refusal = erc.Get(0, 1)

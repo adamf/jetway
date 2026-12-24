@@ -13,6 +13,10 @@ const (
 	EvMessage EventType = "message"
 	// EvPNR carries a record whose state changed.
 	EvPNR EventType = "pnr"
+	// EvCoupon reports the coupons that the node's own departure control
+	// changed on 1 record for 1 flight: the documents, the coupons and
+	// the statuses. It carries no copy of the record.
+	EvCoupon EventType = "coupon"
 	// EvLink reports a peer connecting or disconnecting.
 	EvLink EventType = "link"
 	// EvAvail reports that availability changed.
