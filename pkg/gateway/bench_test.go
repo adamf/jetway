@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/adamf/jetway/pkg/dcs"
 	"github.com/adamf/jetway/pkg/edifact"
 	"github.com/adamf/jetway/pkg/pnr"
 	"github.com/adamf/jetway/pkg/store"
@@ -109,5 +110,45 @@ func BenchmarkFindTicketScan(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+// BenchmarkChangeCoupons measures 1 write of a carrier's own departure
+// control: a booking of 2 passengers on a flight is read, the coupon of
+// each for the flight is changed, and the booking is written with 1 event.
+// The store has 2,000 such bookings, and the statuses go round checked in,
+// lifted and open, so each call changes 2 coupons.
+func BenchmarkChangeCoupons(b *testing.B) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	st := store.NewMem()
+	gw := New(Identity{Designator: "BA", TTYAddress: "LHRRMBA", Name: "british"}, st, NewBus(1), log, []byte("secret"))
+	ctx := context.Background()
+	now := time.Now().UTC()
+	const bookings = 2000
+	for i := 0; i < bookings; i++ {
+		rec := &pnr.PNR{
+			RecordLocator: fmt.Sprintf("R%05d", i), Status: pnr.StatusTicketed, CreatedAt: now, UpdatedAt: now,
+			Passengers: []pnr.Passenger{{Ref: 1, Surname: "PAX", Given: "A"}, {Ref: 2, Surname: "PAX", Given: "B"}},
+			Segments:   []pnr.Segment{{Ref: 1, Type: pnr.SegmentAir, Carrier: "BA", FlightNum: "0117", Board: "LHR", Off: "JFK", Status: "HK", Seats: 2, WireDate: "16DEC"}},
+		}
+		for p := 1; p <= 2; p++ {
+			rec.Tickets = append(rec.Tickets, pnr.Ticket{Number: pnr.TicketNumber{AirlineCode: "125", Serial: fmt.Sprintf("%09d%d", i, p)}, PaxRef: p,
+				Coupons: []pnr.Coupon{{Number: 1, SegmentRef: 1, Status: pnr.CouponOpen}}})
+		}
+		if err := st.CreatePNR(ctx, rec, nil); err != nil {
+			b.Fatal(err)
+		}
+	}
+	flight := dcs.Key{Flight: "BA0117", Date: "16DEC", Board: "LHR"}
+	round := []pnr.CouponStatus{pnr.CouponCheckedIn, pnr.CouponLifted, pnr.CouponOpen}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		n, status := i%bookings, round[(i/bookings)%len(round)]
+		res, err := gw.ChangeCoupons(ctx, fmt.Sprintf("R%05d", n), flight, []CouponChange{
+			{Document: fmt.Sprintf("125%09d1C1", n), Status: status}, {Document: fmt.Sprintf("125%09d2C1", n), Status: status}}, CouponOptions{By: "dcs"})
+		if err != nil || res.Changed != 2 {
+			b.Fatalf("change %d: %+v %v", i, res, err)
+		}
 	}
 }
