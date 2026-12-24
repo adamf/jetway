@@ -477,8 +477,40 @@ func (g *Gateway) findTicket(ctx context.Context, number pnr.TicketNumber) (*pnr
 // because no follow-up is permitted on one. And a carrier may only touch a
 // coupon covering a segment they operate: letting any partner move any coupon
 // would make the document worth nothing.
+//
+// Another writer can change the record between the read and the write: a
+// schedule change, a second coupon of the same document. The change is still
+// valid, so the document is read again and the change is made on the newer
+// record, as apply does for a booking message. Until v0.1.122 the carrier was
+// told that the change could not be recorded, and its coupon stayed open here.
 func (g *Gateway) applyCouponChanges(ctx context.Context, rec *pnr.PNR, ticketIdx int,
 	peer *Peer, tc *padis.TicketControl, msg *store.Message) ([]padis.CouponRef, string) {
+	const maxAttempts = 5
+	for attempt := 1; ; attempt++ {
+		applied, refusal, err := g.changeCoupons(ctx, rec, ticketIdx, peer, tc, msg)
+		if err == nil {
+			return applied, refusal
+		}
+		if errors.Is(err, store.ErrConflict) && attempt < maxAttempts {
+			fresh, idx, ferr := g.findTicket(ctx, tc.Number)
+			if ferr == nil && fresh != nil {
+				rec, ticketIdx = fresh, idx
+				continue
+			}
+		}
+		g.Log.Error("could not record a coupon status change",
+			"locator", rec.RecordLocator, "err", err)
+		// Nothing was recorded, so no coupon is reported as changed: the
+		// answer once listed the coupon at its new status beside the
+		// refusal.
+		return nil, "could not record the change"
+	}
+}
+
+// changeCoupons is 1 attempt of applyCouponChanges on the record as it was
+// read. Its error is the store's.
+func (g *Gateway) changeCoupons(ctx context.Context, rec *pnr.PNR, ticketIdx int,
+	peer *Peer, tc *padis.TicketControl, msg *store.Message) ([]padis.CouponRef, string, error) {
 	now := g.now()
 	var applied []padis.CouponRef
 	var refusal string
@@ -537,13 +569,11 @@ func (g *Gateway) applyCouponChanges(ctx context.Context, rec *pnr.PNR, ticketId
 	if len(events) > 0 {
 		rec.UpdatedAt = now
 		if err := g.Store.UpdatePNR(ctx, rec, expected, events); err != nil {
-			g.Log.Error("could not record a coupon status change",
-				"locator", rec.RecordLocator, "err", err)
-			return applied, "could not record the change"
+			return applied, refusal, err
 		}
 		g.Bus.Publish(EvPNR, g.pnrView(rec))
 	}
-	return applied, refusal
+	return applied, refusal, nil
 }
 
 // operates reports whether a peer flies a segment.
@@ -582,16 +612,47 @@ func (g *Gateway) answerTicketControl(ctx context.Context, peer *Peer, msg *stor
 // because their document number means nothing here yet and their locator is the
 // one reference both sides already share. Returns nil when no record matches,
 // which leaves the caller to refuse.
+//
+// Another writer can change the record between the read and the write. The
+// advice is still valid, so the record is read again and the document is
+// recorded on the newer state. Until v0.1.122 the first conflict sent the
+// advice to the dead letter queue, and the operating carrier flew a passenger
+// whose ticket it did not have.
 func (g *Gateway) acceptTicketAdvice(ctx context.Context, peer *Peer, msg *store.Message,
 	tc *padis.TicketControl) (*pnr.PNR, error) {
 	if tc.Locator == "" {
 		return nil, nil
 	}
-	rec, err := g.findByExternalLocator(ctx, tc.Party, tc.Locator)
-	if err != nil || rec == nil {
-		return nil, err
+	const maxAttempts = 5
+	var lastErr error
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		rec, err := g.findByExternalLocator(ctx, tc.Party, tc.Locator)
+		if err != nil || rec == nil {
+			return nil, err
+		}
+		// The other writer can be a second copy of this advice: the document
+		// is then in the record, and it is not recorded twice.
+		for _, have := range rec.Tickets {
+			if have.Number.Compact() == tc.Number.Compact() {
+				return rec, nil
+			}
+		}
+		switch err := g.recordAdvice(ctx, peer, msg, tc, rec); {
+		case err == nil:
+			return rec, nil
+		case errors.Is(err, store.ErrConflict):
+			lastErr = err
+		default:
+			return nil, fmt.Errorf("gateway: record an advised ticket: %w", err)
+		}
 	}
+	return nil, fmt.Errorf("gateway: record an advised ticket: %w", lastErr)
+}
 
+// recordAdvice writes an advised document into the record as it was read.
+// Its error is the store's.
+func (g *Gateway) recordAdvice(ctx context.Context, peer *Peer, msg *store.Message,
+	tc *padis.TicketControl, rec *pnr.PNR) error {
 	now := g.now()
 	expected := rec.Version
 	t := pnr.Ticket{
@@ -616,11 +677,11 @@ func (g *Gateway) acceptTicketAdvice(ctx context.Context, peer *Peer, msg *store
 			tc.Party, tc.Number, len(t.Coupons)),
 	}}
 	if err := g.Store.UpdatePNR(ctx, rec, expected, events); err != nil {
-		return nil, fmt.Errorf("gateway: record an advised ticket: %w", err)
+		return err
 	}
 	g.Bus.Publish(EvPNR, g.pnrView(rec))
 	g.trace(msg.ID, "ticket", "recorded "+tc.Number.String()+" against "+rec.RecordLocator)
-	return rec, nil
+	return nil
 }
 
 // findByExternalLocator locates a record by another system's locator for it.

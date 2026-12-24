@@ -5,6 +5,30 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
+## v0.1.122 — A copy of a record shares nothing with the store
+- The in-memory store gave out copies of a record that shared what their
+  parts point to: the coupons of each ticket, the pricing, a ticketing
+  deadline, a passenger's frequent flyer numbers. The gateway sets a
+  coupon's status on its copy and then writes the record. The status was
+  in the stored record before the write, with no new version and no
+  event, and it stayed there when the store refused the write for a
+  version conflict. A copy now has each part of its own. A test fills
+  each part of a record by reflection and fails for a slice or a pointer
+  that a copy shares with the store, so a part that is added later is
+  covered. The Postgres store never shared memory.
+- An advised ticket and a coupon status change were not tried again
+  after a version conflict. On wholesky's recorded US day, with 5
+  carriers, a ticket advice to American met another writer on the same
+  booking. The advice went to the dead letter queue, and the operating
+  carrier flew a passenger whose ticket it did not have. A coupon change
+  that met a conflict was refused to the carrier that reported it. The
+  gateway now reads the record again and writes on the newer state, 5
+  times at the most, as it does for a booking message. A second copy of
+  an advice that another writer recorded first is not recorded twice.
+- A coupon change that could not be recorded was answered with the
+  coupon at its new status beside the refusal. The answer now names no
+  coupon.
+
 ## v0.1.121 — The network programme takes the steps of the legs that move
 - `inventory.DualPrices` cost a large network more than its share. On
   wholesky's recorded US day, a carrier of 2,330 legs and 53,000

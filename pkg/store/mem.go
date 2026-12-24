@@ -100,19 +100,69 @@ func cloneMessage(m *Message) *Message {
 	return &c
 }
 
+// clonePNR is a copy of a record that shares no memory with it: a caller
+// that changes its copy changes nothing in the store, and a caller that goes
+// on with the record it gave changes nothing either.
+//
+// Until v0.1.122 the copy shared what its parts point to: the coupons of
+// each ticket, the pricing, a ticketing deadline. The gateway sets a
+// coupon's status on its copy and then writes the record. The status was in
+// the stored record before the write, with no new version and no event, and
+// it stayed there when the store refused the write for a version conflict.
+// TestACopyOfARecordSharesNothingWithTheStore walks the type, so a field
+// that is added later and not copied here fails it.
 func clonePNR(p *pnr.PNR) *pnr.PNR {
 	c := *p
-	c.Passengers = append([]pnr.Passenger(nil), p.Passengers...)
-	c.Segments = append([]pnr.Segment(nil), p.Segments...)
-	c.SSRs = append([]pnr.SSR(nil), p.SSRs...)
-	c.OSIs = append([]pnr.OSI(nil), p.OSIs...)
-	c.Contacts = append([]pnr.Contact(nil), p.Contacts...)
-	c.Ticketing = append([]pnr.Ticketing(nil), p.Ticketing...)
-	c.Remarks = append([]pnr.Remark(nil), p.Remarks...)
-	c.Locators = append([]pnr.ExternalLocator(nil), p.Locators...)
-	c.Tickets = append([]pnr.Ticket(nil), p.Tickets...)
-	c.Unparsed = append([]pnr.Fragment(nil), p.Unparsed...)
+	c.Passengers = cloneSlice(p.Passengers)
+	for i := range c.Passengers {
+		c.Passengers[i].FrequentFlyer = cloneSlice(c.Passengers[i].FrequentFlyer)
+	}
+	c.Segments = cloneSlice(p.Segments)
+	c.SSRs = cloneSlice(p.SSRs)
+	c.OSIs = cloneSlice(p.OSIs)
+	c.Contacts = cloneSlice(p.Contacts)
+	c.Ticketing = cloneSlice(p.Ticketing)
+	for i := range c.Ticketing {
+		c.Ticketing[i].Deadline = clonePtr(c.Ticketing[i].Deadline)
+	}
+	c.Remarks = cloneSlice(p.Remarks)
+	c.Locators = cloneSlice(p.Locators)
+	if p.Pricing != nil {
+		pr := *p.Pricing
+		pr.Passengers = cloneSlice(pr.Passengers)
+		for i := range pr.Passengers {
+			pr.Passengers[i].Bases = cloneSlice(pr.Passengers[i].Bases)
+			pr.Passengers[i].Segments = cloneSlice(pr.Passengers[i].Segments)
+		}
+		pr.Components = cloneSlice(pr.Components)
+		c.Pricing = &pr
+	}
+	c.Tickets = cloneSlice(p.Tickets)
+	for i := range c.Tickets {
+		t := &c.Tickets[i]
+		t.Coupons = cloneSlice(t.Coupons)
+		t.Conjunction = cloneSlice(t.Conjunction)
+		t.RefundedAt = clonePtr(t.RefundedAt)
+		t.ExchangedFrom = clonePtr(t.ExchangedFrom)
+	}
+	c.SplitTo = cloneSlice(p.SplitTo)
+	c.Unparsed = cloneSlice(p.Unparsed)
 	return &c
+}
+
+// cloneSlice is a slice with its own elements. An empty slice is nil, as
+// append to a nil slice gives it.
+func cloneSlice[T any](s []T) []T {
+	return append([]T(nil), s...)
+}
+
+// clonePtr is a pointer to a value of its own.
+func clonePtr[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
 }
 
 func (s *Mem) AppendMessage(ctx context.Context, m *Message) error {
