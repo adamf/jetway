@@ -5,6 +5,24 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
+## v0.1.123 — A result of departure control has passengers of its own
+- Departure control gave its callers its own records of the passengers.
+  `Accept`, `AcceptGoShow`, `CloseCheckIn`, `CloseFlight`, `CancelFlight`
+  and `ChangeEquipment` returned pointers into the station. `Board`,
+  `Offload`, `Waiting` and `Volunteer` returned a copy that shared the
+  passenger's bags, times and connections with the station. A caller
+  reads a result with no lock. On wholesky, a carrier read an acceptance
+  for its bag message while another worker cancelled the same flight, and
+  the race detector found the read and the write in 3 runs of 112. The
+  acceptance then had a passenger who was offloaded, with the bag pulled.
+  Each result now has a copy of each passenger that shares nothing with
+  the station. A result is the passenger as the operation left them, and
+  a caller that writes to a result does not write to the station.
+- A test fills each part of a passenger by reflection and fails for a
+  slice or a pointer that a copy shares, so a part that is added later is
+  covered. A second test goes through each operation and holds each
+  passenger of each result against the station's record.
+
 ## v0.1.122 — A copy of a record shares nothing with the store
 - The in-memory store gave out copies of a record that shared what their
   parts point to: the coupons of each ticket, the pricing, a ticketing

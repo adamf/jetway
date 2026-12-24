@@ -166,8 +166,7 @@ func (s *Station) Waiting(k Key) ([]*Passenger, error) {
 	}
 	var out []*Passenger
 	for _, p := range f.claimants() {
-		c := *p
-		out = append(out, &c)
+		out = append(out, p.clone())
 	}
 	return out, nil
 }
@@ -240,21 +239,18 @@ func (s *Station) Volunteer(ctx context.Context, k Key, passengerID int) (*Volun
 			for i := range q.Bags {
 				q.Bags[i].Offloaded = true
 			}
-			c := *q
-			out.With = append(out.With, &c)
+			out.With = append(out.With, q.clone())
 		}
 	}
 	if seated := s.seatClaimants(f); len(seated) > 0 {
-		c := *seated[0]
-		out.Seated = &c
+		out.Seated = seated[0].clone()
 	}
 	f.alert(now, "volunteer", fmt.Sprintf("%s gave up %s", p.Display(), p.Seat))
 	f.Revision++
 	if err := s.store().SaveFlight(ctx, f); err != nil {
 		return nil, err
 	}
-	v := *p
-	out.Volunteer, out.Flight = &v, f.snapshot()
+	out.Volunteer, out.Flight = p.clone(), f.snapshot()
 	return out, nil
 }
 

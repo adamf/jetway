@@ -227,6 +227,54 @@ type Passenger struct {
 	Volunteer bool `json:"volunteer,omitempty"`
 }
 
+// clone is a copy of the passenger that shares nothing with it. The
+// station gives its callers copies: a result is the passenger as the
+// operation left them, and a caller reads it with no lock while the
+// station goes on. A result that pointed into the station changed under
+// its reader when the next operation ran, and a caller that wrote to it
+// wrote to the station.
+func (p *Passenger) clone() *Passenger {
+	c := *p
+	c.SSRs = append([]SSR(nil), p.SSRs...)
+	c.Elements = append([]string(nil), p.Elements...)
+	c.Bags = append([]Bag(nil), p.Bags...)
+	c.HeldBags = append([]int(nil), p.HeldBags...)
+	if p.AcceptedAt != nil {
+		t := *p.AcceptedAt
+		c.AcceptedAt = &t
+	}
+	if p.BoardedAt != nil {
+		t := *p.BoardedAt
+		c.BoardedAt = &t
+	}
+	if p.WaitingSince != nil {
+		t := *p.WaitingSince
+		c.WaitingSince = &t
+	}
+	if p.Onward != nil {
+		o := *p.Onward
+		c.Onward = &o
+	}
+	if p.Inbound != nil {
+		o := *p.Inbound
+		c.Inbound = &o
+	}
+	return &c
+}
+
+// clones is a copy of each passenger of a list. A list with nobody in it
+// stays no list.
+func clones(ps []*Passenger) []*Passenger {
+	if ps == nil {
+		return nil
+	}
+	out := make([]*Passenger, len(ps))
+	for i, p := range ps {
+		out[i] = p.clone()
+	}
+	return out
+}
+
 // Claimant reports whether the passenger waits for a seat they have a
 // claim to: a confirmed booking the cabin had no seat for, or a seat an
 // aircraft change took away.

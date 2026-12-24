@@ -68,7 +68,7 @@ func (s *Station) Accept(ctx context.Context, k Key, req AcceptRequest) (*Accept
 	if err := s.store().SaveFlight(ctx, f); err != nil {
 		return nil, err
 	}
-	acc.Flight = f.snapshot()
+	acc.Flight, acc.Passengers = f.snapshot(), clones(acc.Passengers)
 	return acc, nil
 }
 
@@ -331,7 +331,7 @@ func (s *Station) AcceptGoShow(ctx context.Context, k Key, g GoShow) (*Acceptanc
 	if err := s.store().SaveFlight(ctx, f); err != nil {
 		return nil, err
 	}
-	acc.Flight = f.snapshot()
+	acc.Flight, acc.Passengers = f.snapshot(), clones(acc.Passengers)
 	return acc, nil
 }
 
@@ -379,8 +379,7 @@ func (s *Station) Board(ctx context.Context, k Key, passengerID int) (*Passenger
 	if err := s.store().SaveFlight(ctx, f); err != nil {
 		return nil, err
 	}
-	c := *p
-	return &c, nil
+	return p.clone(), nil
 }
 
 // Offload removes an accepted or boarded passenger. Their seat is freed
@@ -412,8 +411,7 @@ func (s *Station) Offload(ctx context.Context, k Key, passengerID int, reason st
 	if err := s.store().SaveFlight(ctx, f); err != nil {
 		return nil, err
 	}
-	c := *p
-	return &c, nil
+	return p.clone(), nil
 }
 
 func (f *Flight) offload(p *Passenger, reason string) {
@@ -448,7 +446,7 @@ func (s *Station) CloseCheckIn(ctx context.Context, k Key) (*Flight, []*Passenge
 	if err := s.store().SaveFlight(ctx, f); err != nil {
 		return nil, nil, err
 	}
-	return f.snapshot(), cleared, nil
+	return f.snapshot(), clones(cleared), nil
 }
 
 func (s *Station) closeCheckIn(f *Flight) []*Passenger {
@@ -706,6 +704,7 @@ func (s *Station) CloseFlight(ctx context.Context, k Key, opts CloseOptions) (*C
 		return nil, err
 	}
 	cl.Flight = f.snapshot()
+	cl.Offloaded, cl.Onloaded, cl.Denied = clones(cl.Offloaded), clones(cl.Onloaded), clones(cl.Denied)
 	return cl, nil
 }
 
@@ -759,5 +758,6 @@ func (s *Station) CancelFlight(ctx context.Context, k Key, reason string) (*Canc
 		return nil, err
 	}
 	c.Flight = f.snapshot()
+	c.Offloaded, c.Listed = clones(c.Offloaded), clones(c.Listed)
 	return c, nil
 }

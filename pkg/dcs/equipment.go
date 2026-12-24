@@ -116,5 +116,6 @@ func (s *Station) ChangeEquipment(ctx context.Context, k Key, eq Equipment) (*Eq
 		return nil, err
 	}
 	ch.Flight = f.snapshot()
+	ch.Reseated, ch.Displaced = clones(ch.Reseated), clones(ch.Displaced)
 	return ch, nil
 }
