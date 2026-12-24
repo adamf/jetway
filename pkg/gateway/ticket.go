@@ -729,8 +729,8 @@ func (g *Gateway) recordAdvice(ctx context.Context, peer *Peer, msg *store.Messa
 	if ref, ok := travellerOf(rec, tc); ok {
 		t.PaxRef = ref
 	}
-	// The coupons are theirs; only the ones covering a segment this node
-	// actually holds are worth recording against it. The message has no
+	// The coupons are theirs. Only those of a segment that this node holds
+	// are recorded against it. The message has no
 	// segment for a coupon. The coupons are in the order of the trip, and
 	// so are the segments: each coupon is of the next segment that this
 	// node's carrier flies and that no coupon of the document has yet.
