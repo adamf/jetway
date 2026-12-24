@@ -59,6 +59,10 @@ global airline traffic -- the widening exercise surface is the test plan.
 - The bus has an event of the type `coupon` for each write of
   `ChangeCoupons`, with the documents, the coupons and the statuses. It has
   no `pnr` event for that write: a `pnr` event carries a copy of the record.
+  `BenchmarkChangeCoupons` has 1 write of a booking of 2 passengers at 4.4
+  microseconds with the store in memory.
+- `gateway.CouponOf` gives the coupon that a document has for a flight, as
+  `ChangeCoupons` finds it. A display of a departure reads it.
 - `store.Mem.FindPNRByDocument` compares the 2 parts of each number. It
   made a string for each ticket of the store at each lookup, and each ticket
   control message is 1 lookup.
