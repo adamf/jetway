@@ -53,6 +53,13 @@ global airline traffic -- the widening exercise surface is the test plan.
   move of the cancellation. Both are optional. A gateway or an engine
   with none is as it was. `notify:` in the configuration gives `jetwayd`
   a notifier with the log sink or the HTTP sink.
+- `gateway.RefundOptions.Segments` names the segments whose coupons a
+  refund is of. `Refund` refunded each open coupon of a record, and a
+  coupon is open until a message lifts it. So the refund of 1 cancelled
+  leg also refunded the coupon of a leg that the passenger had flown,
+  where no departure control lifted it, and the coupon of a leg that the
+  passenger kept. A refund that names no segment is as it was, and the
+  HTTP route names none.
 - The fuzzing of the address decoder found that `0//@` read as the
   address `0@@`. A text with an `@` in it is now no address.
 

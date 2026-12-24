@@ -14,10 +14,31 @@ import (
 type RefundOptions struct {
 	By     string
 	Reason string
+	// Segments, when it is not empty, are the references of the segments
+	// whose coupons the refund is of. An open coupon of another segment
+	// stays open: the leg that the passenger flew when no departure
+	// control lifted its coupon, or the leg that the passenger keeps.
+	// Empty is every open coupon.
+	Segments []int
+}
+
+// names says the refund is of the coupon of a segment: every segment
+// when the options name none.
+func (o RefundOptions) names(segmentRef int) bool {
+	if len(o.Segments) == 0 {
+		return true
+	}
+	for _, ref := range o.Segments {
+		if ref == segmentRef {
+			return true
+		}
+	}
+	return false
 }
 
 // ErrNothingToRefund is returned when the record's documents have no open
-// coupon: never ticketed, already refunded, or every coupon used.
+// coupon: never ticketed, already refunded, or every coupon used. With
+// segments named, it says no coupon of those segments is open.
 var ErrNothingToRefund = errors.New("gateway: record has no open coupon to refund")
 
 // Refund returns the value of a record's unused flight coupons to the
@@ -29,6 +50,12 @@ var ErrNothingToRefund = errors.New("gateway: record has no open coupon to refun
 // refund the plan can see coupon by coupon. Refunding twice changes
 // nothing. The record itself is left as it stands: a refund is money, not
 // an itinerary change; cancel the segments separately when they are to go.
+//
+// A coupon is open until something lifts it. A node that has no departure
+// control for a flight has no word that the passenger flew, and the
+// coupon of that leg is open after the flight. A caller that refunds 1
+// leg of a journey names its segments in the options: the refund is then
+// of the coupons of those segments, and of no other.
 func (g *Gateway) Refund(ctx context.Context, locator string, opts RefundOptions) (*pnr.PNR, error) {
 	ctx, span := telemetry.Start(ctx, "jetway.ticket.refund", telemetry.AttrLocator.String(locator))
 	defer span.End()
@@ -50,7 +77,7 @@ func (g *Gateway) Refund(ctx context.Context, locator string, opts RefundOptions
 			}
 			n := 0
 			for j := range t.Coupons {
-				if t.Coupons[j].Status == pnr.CouponOpen {
+				if t.Coupons[j].Status == pnr.CouponOpen && opts.names(t.Coupons[j].SegmentRef) {
 					t.Coupons[j].Status = pnr.CouponRefunded
 					n++
 				}
