@@ -120,10 +120,18 @@ type SSR struct {
 
 func (s *SSR) Kind() Kind { return KindSSR }
 
+// namesPassenger reports whether a service request has its text after a
+// slash and names its passenger after a dash at the end: a contact
+// request, and a frequent flyer request, as in
+// SSR FQTV DL HK1/DL0123456789-1SMITH/ROBERTMR.
+func namesPassenger(code string) bool {
+	return pnr.IsContactSSR(code) || pnr.IsFrequentFlyerSSR(code)
+}
+
 func (s *SSR) Wire() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "SSR %s %s %s%d", s.Code, s.Carrier, s.Action, s.Count)
-	if pnr.IsContactSSR(s.Code) {
+	if namesPassenger(s.Code) {
 		// A contact request has its text after a slash, and the passenger
 		// after a dash: SSR CTCE BA HK1/J.SMITH//EXAMPLE.COM-1SMITH/JOHNMR.
 		if s.FreeText != "" {

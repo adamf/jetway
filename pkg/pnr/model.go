@@ -58,7 +58,8 @@ type Passenger struct {
 	// being a separate assertion, so the two can never disagree.
 	Type   PassengerType `json:"type,omitempty"`
 	Infant bool          `json:"infant,omitempty"`
-	// FrequentFlyer holds carrier-qualified loyalty numbers, e.g. "BA:12345678".
+	// FrequentFlyer holds carrier-qualified loyalty numbers, e.g.
+	// "BA:12345678". FrequentFlyers reads them (loyalty.go).
 	FrequentFlyer []string `json:"frequent_flyer,omitempty"`
 }
 

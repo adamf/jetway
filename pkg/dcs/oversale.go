@@ -90,9 +90,10 @@ func (f *Flight) adultFlies(party string) bool {
 	return false
 }
 
-// claimants lists the passengers who wait with a claim, the one who has
-// waited longest first.
-func (f *Flight) claimants() []*Passenger {
+// claimants lists the passengers who wait with a claim: the one whom rank
+// ranks highest first, and of those with 1 rank the one who has waited
+// longest. A nil rank ranks each passenger the same.
+func (f *Flight) claimants(rank func(f *Flight, p *Passenger) int) []*Passenger {
 	var out []*Passenger
 	for _, p := range f.Passengers {
 		if p.Claimant() {
@@ -100,6 +101,11 @@ func (f *Flight) claimants() []*Passenger {
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool {
+		if rank != nil {
+			if x, y := rank(f, out[i]), rank(f, out[j]); x != y {
+				return x > y
+			}
+		}
 		a, b := out[i].WaitingSince, out[j].WaitingSince
 		if a != nil && b != nil && !a.Equal(*b) {
 			return a.Before(*b)
@@ -125,7 +131,7 @@ func (s *Station) seatClaimants(f *Flight) []*Passenger {
 			}
 		}
 	}
-	for _, p := range f.claimants() {
+	for _, p := range f.claimants(s.Priority) {
 		if p.Type == PaxInfant {
 			continue
 		}
@@ -165,7 +171,7 @@ func (s *Station) Waiting(k Key) ([]*Passenger, error) {
 		return nil, ErrFlightNotFound
 	}
 	var out []*Passenger
-	for _, p := range f.claimants() {
+	for _, p := range f.claimants(s.Priority) {
 		out = append(out, p.clone())
 	}
 	return out, nil

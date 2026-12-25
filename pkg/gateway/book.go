@@ -34,6 +34,34 @@ type BookingPassenger struct {
 	Mobile         string `json:"mobile,omitempty"`
 	Language       string `json:"language,omitempty"`
 	ContactRefused bool   `json:"contact_refused,omitempty"`
+	// FrequentFlyer is the passenger's number in an airline's programme:
+	// the airline's code and the number, as BA12345678 or BA:12345678. It
+	// goes on the record, and to each carrier of the itinerary as an SSR
+	// FQTV with the sell.
+	FrequentFlyer string `json:"frequent_flyer,omitempty"`
+}
+
+// frequentFlyerSSRs is the frequent flyer requests of 1 passenger of a
+// booking request, whose reference on the record is ref: an SSR FQTV for
+// each carrier that sells a segment of the booking.
+func (p BookingPassenger) frequentFlyerSSRs(ref int, segments []pnr.Segment) (pnr.FrequentFlyer, []pnr.SSR, error) {
+	if strings.TrimSpace(p.FrequentFlyer) == "" {
+		return pnr.FrequentFlyer{}, nil, nil
+	}
+	f, ok := pnr.ParseFrequentFlyer(p.FrequentFlyer)
+	if !ok {
+		return f, nil, fmt.Errorf("the frequent flyer number %q is not an airline's code and a number", p.FrequentFlyer)
+	}
+	var out []pnr.SSR
+	seen := map[string]bool{}
+	for _, s := range segments {
+		if s.Type != pnr.SegmentAir || seen[s.Carrier] {
+			continue
+		}
+		seen[s.Carrier] = true
+		out = append(out, pnr.FrequentFlyerSSR(pnr.SSRFrequentFlyer, s.Carrier, f, ref))
+	}
+	return f, out, nil
 }
 
 // contactSSRs is the contact requests of 1 passenger of a booking request,
@@ -315,6 +343,16 @@ func (g *Gateway) Book(ctx context.Context, req *BookingRequest) (*BookResult, e
 			return nil, err
 		}
 		rec.SSRs = append(rec.SSRs, ssrs...)
+		// The passenger's frequent flyer number, on the record and for
+		// each carrier.
+		ff, more, err := p.frequentFlyerSSRs(i+1, rec.Segments)
+		if err != nil {
+			return nil, fmt.Errorf("passenger %d: %w", i+1, err)
+		}
+		if len(more) > 0 {
+			rec.Passengers[i].FrequentFlyer = append(rec.Passengers[i].FrequentFlyer, ff.String())
+			rec.SSRs = append(rec.SSRs, more...)
+		}
 	}
 	priced, err := g.quoteTime(req, now)
 	if err != nil {

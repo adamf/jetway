@@ -5,7 +5,7 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
-## v0.1.NEXT — A fare has a brand, and a record can be a group's
+## v0.1.NEXT — A fare has a brand, a record can be a group's, and a frequent flyer number travels
 - A carrier sells 1 cabin as several products, and a fare had a class and
   no product. `fare.Brand` is a brand: a code, a name, a tier, a free
   baggage allowance and features, each `included`, `chargeable` or `not
@@ -51,6 +51,28 @@ global airline traffic -- the widening exercise surface is the test plan.
   out of a push before.
 - Not built: a group on another carrier's flight. The element that
   carries a group's name in an AIRIMP message was not read.
+- A frequent flyer number is read, kept and passed on. `pnr.FrequentFlyer`
+  is a member's number in an airline's programme, and
+  `pnr.ParseFrequentFlyer` reads each form that a public page shows. A
+  booking request gives a passenger's number: the record keeps it and
+  has an SSR `FQTV` for each carrier of the itinerary.
+- A reservation message carries `FQTV`, `FQTR`, `FQTU` and `FQTS` with the
+  number after a slash and the passenger after a hyphen, as it carries a
+  contact request: `SSR FQTV DL HK1/DL0123456789-1SMITH/ROBERTMR`. A
+  number that arrives in a message is put on its passenger. Before this
+  version the passenger's name was a part of the request's text.
+- A name list carries the number as `.R/FQTV AI 43211`, and the airport
+  reads it with the passenger that it names, and the `.F/` element too.
+  `dcs.Passenger.FrequentFlyer` is the number at the airport.
+- `dcs.Station.Priority` ranks the passengers who wait for a seat with a
+  claim to one: the higher rank is seated first, and of 2 with 1 rank the
+  one who has waited longer. `dcs.Station.Upgrade` moves an accepted
+  passenger into a free seat of another cabin, gives back the seat that
+  the passenger had, and keeps the cabin that was booked.
+- PNRGOV writes a number that a record keeps with no colon as the airline
+  and the number in `FTI`. It wrote such a number as 1 component.
+- Not built: a member's tier on the wire. The form of a tier in the text
+  of `FQTV` or `FQTS`, in `FTI` and in a baggage message was not read.
 
 ## v0.1.126 — A carrier's own departure control changes the coupons of its tickets
 - A coupon was open from the sale until another carrier's ticket control

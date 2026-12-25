@@ -496,6 +496,47 @@ func (n *Name) splitGroup() {
 	*last = (*last)[:i]
 }
 
+// FrequentFlyerElement is the element of a name list that carries a
+// member's number to the airport: the code of the service request, the
+// programme's airline and the number, as in .R/FQTV AI 43211. When the
+// item has more than 1 passenger the element names its passenger after a
+// hyphen, with the count 1: .R/FQTV JD 98765432-1BAKER/JANEMRS. name is
+// that passenger as the item writes it, BAKER/JANEMRS, or empty.
+func FrequentFlyerElement(code, carrier, number, name string) string {
+	el := ".R/" + strings.ToUpper(code) + " " + strings.ToUpper(carrier) + " " + number
+	if name != "" {
+		el += "-1" + name
+	}
+	return el
+}
+
+// ReadFrequentFlyer reads an element that carries a member's number: a
+// request, .R/FQTV AI 43211, with the passenger that it names, or the
+// frequent traveller element, .F/KL 123456789, which is read as FQTV. ok
+// is false for any other element.
+func ReadFrequentFlyer(el string) (code, carrier, number, name string, ok bool) {
+	var rest string
+	switch {
+	case strings.HasPrefix(el, ".F/"):
+		code, rest = "FQTV", strings.TrimPrefix(el, ".F/")
+	case len(el) > 8 && el[7] == ' ' && (strings.HasPrefix(el, ".R/FQTV") || strings.HasPrefix(el, ".R/FQTR") || strings.HasPrefix(el, ".R/FQTU") || strings.HasPrefix(el, ".R/FQTS")):
+		code, rest = el[3:7], strings.TrimSpace(el[7:])
+	default:
+		return "", "", "", "", false
+	}
+	if i := strings.Index(rest, "-"); i >= 0 {
+		name = strings.TrimSpace(rest[i+1:])
+		rest = strings.TrimSpace(rest[:i])
+		// The count before the name is 1 passenger.
+		name = strings.TrimLeft(name, "0123456789")
+	}
+	f := strings.Fields(rest)
+	if len(f) != 2 || len(f[0]) != 2 {
+		return "", "", "", "", false
+	}
+	return code, f[0], f[1], name, true
+}
+
 // GroupName is the name of the item's corporate or group name element,
 // .C/, or "" when it has none.
 func (n Name) GroupName() string {

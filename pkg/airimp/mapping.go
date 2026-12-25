@@ -76,7 +76,7 @@ func Apply(p *pnr.PNR, m *Message, opts ApplyOptions) []Change {
 			if seg := segmentByItinerary(p, el.Itinerary); seg != nil {
 				s.SegmentRef = seg.Ref
 			}
-			if pnr.IsContactSSR(el.Code) {
+			if namesPassenger(el.Code) {
 				// A contact is 1 passenger's when the element names the
 				// passenger, and the booking's when it names nobody.
 				s.PaxRef = paxRefOf(p, el.NameRef)
@@ -137,6 +137,11 @@ func Apply(p *pnr.PNR, m *Message, opts ApplyOptions) []Change {
 	}
 
 	p.Recompute()
+	// A frequent flyer number that came as a service request is the
+	// passenger's from now on.
+	if n := p.ReadFrequentFlyers(); n > 0 {
+		add("frequent_flyer", "%d frequent flyer numbers read from the service requests", n)
+	}
 	return changes
 }
 
@@ -240,7 +245,7 @@ func BuildSell(p *pnr.PNR, carrier string, action ActionCode) string {
 		els = append(els, grp)
 	}
 	for _, s := range p.SSRs {
-		if pnr.IsContactSSR(s.Code) {
+		if namesPassenger(s.Code) {
 			if el := contactElement(p, s, carrier); el != nil {
 				els = append(els, el)
 			}

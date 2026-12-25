@@ -193,9 +193,10 @@ func govRecordSegments(r GovRecord, p *GovPush, o BuildOptions) []edifact.Segmen
 	}
 	for _, pax := range rec.Passengers {
 		out = append(out, tifOne(pax, o))
-		for _, ff := range pax.FrequentFlyer {
-			carrier, num, _ := strings.Cut(ff, ":")
-			out = append(out, edifact.Seg("FTI", edifact.Comp(carrier, num)))
+		for _, ff := range pax.FrequentFlyers() {
+			// A number kept with no colon is read too: the airline's
+			// code is its first 2 characters.
+			out = append(out, edifact.Seg("FTI", edifact.Comp(ff.Carrier, ff.Number)))
 		}
 		for _, s := range rec.SSRs {
 			if s.PaxRef != pax.Ref || s.SegmentRef != 0 {

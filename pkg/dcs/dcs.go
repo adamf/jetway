@@ -51,6 +51,7 @@ import (
 
 	"github.com/adamf/jetway/pkg/baggage"
 	"github.com/adamf/jetway/pkg/pnl"
+	"github.com/adamf/jetway/pkg/pnr"
 )
 
 // Key identifies one departure: the flight as written on the wire (BA0117),
@@ -214,6 +215,9 @@ type Passenger struct {
 	DeletedAfterAcceptance bool `json:"deleted_after_acceptance,omitempty"`
 	// OffloadReason says why an offloaded passenger came off.
 	OffloadReason string `json:"offload_reason,omitempty"`
+	// UpgradedFrom is the cabin that the passenger was booked in, when
+	// the airport moved the passenger into a higher one (Upgrade).
+	UpgradedFrom string `json:"upgraded_from,omitempty"`
 
 	// Oversale is set while a passenger with a claim to a seat waits for
 	// one, and stays on a passenger who was denied boarding as the cause.
@@ -467,6 +471,7 @@ var (
 	ErrAlreadyBoarded    = errors.New("dcs: passenger already boarded")
 	ErrSeatTaken         = errors.New("dcs: seat occupied")
 	ErrNoSeat            = errors.New("dcs: no seat available")
+	ErrSameCabin         = errors.New("dcs: the passenger is in that cabin")
 	ErrNoSuchSeat        = errors.New("dcs: no such seat")
 	ErrListAfterAccept   = errors.New("dcs: name list received after acceptance began")
 	ErrWrongFlight       = errors.New("dcs: message is for another flight")
@@ -593,6 +598,13 @@ type Station struct {
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
 	Log *slog.Logger
+	// Priority ranks a passenger who waits for a seat with a claim to one:
+	// of 2 who wait, the one with the higher number is seated first, and
+	// of 2 with the same number the one who has waited longer. Nil ranks
+	// each passenger the same. 14 CFR 250.3(b) lists a passenger's
+	// frequent flyer status among the factors that a carrier's boarding
+	// priority rules may use, with the time of check-in and the fare.
+	Priority func(f *Flight, p *Passenger) int
 
 	mu      sync.Mutex
 	flights map[Key]*Flight
@@ -1014,6 +1026,17 @@ func parseElements(elements []string, surname string, givens []string) *itemElem
 	for _, el := range elements {
 		switch {
 		case strings.HasPrefix(el, ".L/"):
+		case isFrequentFlyer(el):
+			// A member's number, with the passenger that it names after a
+			// hyphen. The frequent traveller element is read as FQTV.
+			code, carrier, number, name, _ := pnl.ReadFrequentFlyer(el)
+			ssr := SSR{Code: code, Text: carrier + " " + number}
+			if who, _ := e.whose(name); who >= 0 {
+				e.own[who] = append(e.own[who], ssr)
+				e.hasNamed = true
+			} else {
+				e.shared = append(e.shared, ssr)
+			}
 		case strings.HasPrefix(el, ".R/"):
 			fields := strings.Fields(strings.TrimPrefix(el, ".R/"))
 			if len(fields) == 0 {
@@ -1052,6 +1075,26 @@ func parseElements(elements []string, surname string, givens []string) *itemElem
 		}
 	}
 	return e
+}
+
+// isFrequentFlyer reports whether an element carries a member's number.
+func isFrequentFlyer(el string) bool {
+	_, _, _, _, ok := pnl.ReadFrequentFlyer(el)
+	return ok
+}
+
+// FrequentFlyer is the passenger's number in a frequent flyer programme,
+// from the name list: the first of the passenger's FQTV, FQTR, FQTU and
+// FQTS requests that carries one.
+func (p *Passenger) FrequentFlyer() (pnr.FrequentFlyer, bool) {
+	for _, s := range p.SSRs {
+		if pnr.IsFrequentFlyerSSR(s.Code) {
+			if f, ok := pnr.ParseFrequentFlyer(s.Text); ok {
+				return f, true
+			}
+		}
+	}
+	return pnr.FrequentFlyer{}, false
 }
 
 // parseElements reads the dotted elements a name item carries: service

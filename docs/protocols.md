@@ -501,6 +501,61 @@ of `GRPS` is the group's name here. The form of that text on the wire
 was not read. PNRGOV does not say how many seats of a group with some
 names have none.
 
+## Frequent flyer numbers (`pkg/pnr`, `pkg/gateway`, `pkg/airimp`, `pkg/pnl`, `pkg/dcs`, `pkg/padis`)
+
+A passenger's number in an airline's programme travels in the record as
+a service request. The structure here is from public pages.
+
+| What | Where it was read |
+| --- | --- |
+| `FQTV` is "Frequent Traveler", `FQTR` "FQTV Redemption", `FQTS` "FQTV Status" and `FQTU` "Frequent traveler with upgrade and mileage accrual" | Travelport, uAPI help, "SSRs (Special Service Requests)" |
+| `FQTV` is for mileage accrual and `FQTR` for a redemption | A public list of Amadeus service request codes, gdshelp.blogspot.com |
+| The entry `3SSRFQTVAAHK/AA1234567`, and `3SSRFQTVUSHK/US1234567-2.1` for the second passenger | Travelport's format guide, "PNR Fields" |
+| The entry `SI.SSRFQTVZZHK1/ZZ1234567891234 - JOHNSON/SAMR` | Travelport's format guide, "Manual SSRs" |
+| The entry `3SSRFQTVDLHK/DL0123456789-Smith/Robert` | Delta, pro.delta.com, "SkyMiles Frequent Flyer Numbers in a Reservation" |
+| A name list has `.R/FQTV AI 43211`, `.R/FQTV JD 98765432-1BAKER/JANEMRS`, `.R/FQTR JD 12345678`, and the frequent traveller element `.F/KL 123456789` | A public reproduction of the data element directory for passenger messages, wiki.aviabit.ru |
+| The generic `FTI` segment has a party's name, a frequent traveller identifier and a traveller reference | stedi.com, EDIFACT D13A, segment `FTI` |
+| A carrier's boarding priority rules may use "A passenger's frequent-flyer status" | 14 CFR 250.3(b), law.cornell.edu |
+
+`pnr.FrequentFlyer` is a number: the programme's airline and the
+member's number. `pnr.ParseFrequentFlyer` reads the form that a record
+keeps, `BA:12345678`, the text of a request, `AA1234567`, with or without
+the passenger after a hyphen, and the form of a name list, `AI 43211`.
+`pnr.FrequentFlyerSSR` builds the request. `PNR.ReadFrequentFlyers` puts
+the numbers of a record's requests on its passengers.
+
+A booking request gives `frequent_flyer` for a passenger. The record
+keeps the number on the passenger, and has an SSR `FQTV` for each carrier
+that sells a segment. A sell passes the request on to its carrier with
+the passenger's name after a hyphen when the record has more than 1
+passenger, as a contact request is passed on. A message that arrives with
+such a request puts the number on the passenger that it names.
+
+`pnl.FrequentFlyerElement` writes the element of a name list, and
+`pnl.ReadFrequentFlyer` reads it and the `.F/` element. The airport keeps
+the request on the passenger that it names, and
+`dcs.Passenger.FrequentFlyer` is the number. `padis.BuildPNRGOV` writes
+each number in `FTI`, the airline and the number apart.
+
+What a carrier does with a member is in 2 hooks of the airport.
+`dcs.Station.Priority` ranks the passengers who wait for a seat with a
+claim to one. The higher rank is seated first. Of 2 passengers with 1
+rank the one who has waited longer is first, as before. A carrier ranks
+by the tier that its own programme has for the number.
+`dcs.Station.Upgrade` moves an accepted passenger into a free seat of
+another cabin. While check-in is open it gives no seat that is owed to a
+passenger of that cabin who has not come. The passenger's first seat is
+free again, the flight has an alert `upgraded`, and
+`Passenger.UpgradedFrom` is the cabin that was booked. The order of a
+reaccommodation was already the caller's, in `irops.Engine.Before`.
+
+Known limitations: the tier of a member does not travel. A page shows a
+number after the member's number in an Amadeus `FQTV`, and guides to
+PNRGOV and to baggage messages have a membership level. Those were seen
+in search results only and were not read, so jetway neither writes nor
+reads a tier. A request that names its passenger by number, `-2.1`, is
+read with the number and with no passenger.
+
 ## AIRIMP (`pkg/airimp`)
 
 AIRIMP is the reservation message grammar carried inside Type B text.

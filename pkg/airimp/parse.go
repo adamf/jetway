@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
-
-	"github.com/adamf/jetway/pkg/pnr"
 )
 
 // Severity and Diagnostic mirror the other codec packages so a gateway can
@@ -245,7 +243,7 @@ func matchSSR(line string) (Element, bool) {
 	}
 	s := &SSR{Code: m[1], Carrier: m[2], Action: ActionCode(m[3]), Count: atoiOr(m[4], 1)}
 	rest := strings.TrimSpace(m[6])
-	if pnr.IsContactSSR(s.Code) {
+	if namesPassenger(s.Code) {
 		// A contact request: its text is the contact, with no slash before
 		// it, and the passenger is named after a dash at the end.
 		rest = strings.TrimSpace(strings.TrimPrefix(rest, "/"))
