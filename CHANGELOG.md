@@ -5,6 +5,45 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
+## v0.1.128 — The advisories of the FAA's command centre are read and written
+- jetway had the slot messages of the European Network Manager (`pkg/atfm`)
+  and nothing of the United States. The Air Traffic Control System Command
+  Center of the FAA publishes each traffic management initiative as an
+  advisory in text. `pkg/tfm` reads and writes those advisories.
+- `tfm.Parse` reads an advisory and `tfm.Build` writes one. A ground delay
+  program and an airspace flow program are a `Program`: the element, the
+  time of the demand list, the delay assignment mode, the arrivals or
+  entries that it takes, the program rate for each hour, the scope, the
+  exempt facilities, the airports of Canada, the longest and the mean
+  delay, the impacting condition and the comment. A proposed program has
+  the time by which users answer. A ground stop is a `Stop`, with its
+  period, its scope, the delays before and after, and the probability of
+  extension. The cancellation of each is a `Cancel`.
+- A scope is the centres whose departures are taken, with the word that
+  the advisory has for them (`ALL+CZY_AP`, `2ndTier`, `Manual`), or a
+  distance in nautical miles.
+- A route advisory is a `Route`: required, recommended, planned or for
+  information. It has the traffic that the route is for, the facilities,
+  the times for which it is valid, and the routes. The routes are read in
+  the 2 forms that the database has: each route on its own line, and the
+  origin segments and the destination segments in 2 parts.
+- An advisory of another kind is kept as its lines.
+- `tfm.ParseMIT` reads a miles-in-trail restriction of the page of current
+  restrictions, and `MilesInTrail.String` writes one.
+- The tests read 14 advisories of 23 December 2026 and 9 July 2026, and 7
+  rows of the page of restrictions of 25 December 2026, as the FAA's pages
+  showed them. Each advisory is written back with the same words on the
+  same lines.
+- FAA Order JO 7210.3 lists the items of an advisory and does not give the
+  layout of the text. The layout is that of the advisories that were
+  read. The messages by which a carrier substitutes its flights between
+  the slots of a program are in files of the FAA's collaborative decision
+  making programme. No public page has their form, and they are not built.
+- The gateway hands an advisory that comes over the aeronautical fixed
+  network to a Ground that implements `gateway.AdvisoryReceiver`, with its
+  envelope, as it hands a slot message to an `ATFMReceiver`. The message
+  has the kind `TFM/GDP/MSP`. `GroundFuncs` has `OnAdvisory`. A node with
+  no such Ground files the advisory.
 ## v0.1.127 — A fare has a brand, a record can be a group's, and a frequent flyer number travels
 - A carrier sells 1 cabin as several products, and a fare had a class and
   no product. `fare.Brand` is a brand: a code, a name, a tier, a free

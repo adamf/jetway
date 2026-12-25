@@ -1,0 +1,54 @@
+ATCSCC ADVZY 211 DCC 07/09/2026 ROUTE RQD /FL
+
+RAW TEXT:
+
+NAME: TX_AND_SE_TO_ORD
+CONSTRAINED AREA: ZKC / ZAU
+REASON: WEATHER
+INCLUDE TRAFFIC: KATL/KAUS/KAVL/KBHM/KCAE/KCHA/KCHS/KCLT/KGSO/KGSP/K
+                 HOU/KIAH/KJAX/KMSY/KRDU/KSAT/KSAV/KTYS/ZFW/ZJX/ZMA/
+                 ZME DEPARTURES TO KORD
+FACILITIES INCLUDED: ZAU/ZDC/ZFW/ZHU/ZJX/ZKC/ZMA/ZME/ZMP/ZTL
+FLIGHT STATUS: ALL_FLIGHTS
+VALID: ETD 092130 TO 100100
+PROBABILITY OF EXTENSION: MODERATE
+REMARKS: 
+ASSOCIATED RESTRICTIONS: 
+MODIFICATIONS: BASED ON OXI ROYKO
+ROUTES:
+
+ORIG                DEST                 ROUTE
+----                ----                 -----
+KATL                KORD                 >VLKNN MEMFS SGF PWE OVR   
+                                         HANKU FOD MYRRS< FYTTE7    
+KAUS                KORD                 >KLNGR FUZ IRW PWE OVR     
+                                         HANKU FOD MYRRS< FYTTE7    
+KAVL KGSP KGSO      KORD                 >SALMS MEMFS SGF PWE OVR   
+KCHA KCLT KTYS                           HANKU FOD MYRRS< FYTTE7    
+KBHM                KORD                 >MEMFS SGF PWE OVR HANKU   
+                                         FOD MYRRS< FYTTE7          
+KCAE KCHS KSAV      KORD                 >VLKNN MEMFS SGF PWE OVR   
+KJAX                                     HANKU FOD MYRRS< FYTTE7    
+KIAH KHOU           KORD                 >DOLEY IRW PWE OVR HANKU   
+                                         FOD MYRRS< FYTTE7          
+KMSY                KORD                 >MCB J35 MEM SGF PWE OVR   
+                                         HANKU FOD MYRRS< FYTTE7    
+KRDU                KORD                 >SALMS MEMFS SGF PWE OVR   
+                                         HANKU FOD MYRRS< FYTTE7    
+KSAT                KORD                 >KLNGR FUZ IRW PWE OVR     
+                                         HANKU FOD MYRRS< FYTTE7    
+ZFW                 KORD                 >IRW PWE OVR HANKU FOD     
+                                         MYRRS< FYTTE7              
+ZJX(-CAE -CHS -JAX  KORD                 >JAWJA Q116 VLKNN MEMFS SGF
+-SAV)                                    PWE OVR HANKU FOD MYRRS<   
+                                         FYTTE7                     
+ZMA                 KORD                 >JAWJA Q116 VLKNN MEMFS SGF
+                                         PWE OVR HANKU FOD MYRRS<   
+                                         FYTTE7                     
+ZME                 KORD                 >MEMFS SGF PWE OVR HANKU   
+                                         FOD MYRRS< FYTTE7          
+
+
+TMI ID: RRDCC532
+092128-100100
+26/07/09 21:28  DCCOPS.lxstn29

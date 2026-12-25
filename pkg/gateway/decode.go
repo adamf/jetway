@@ -25,6 +25,7 @@ import (
 	"github.com/adamf/jetway/pkg/pnr"
 	"github.com/adamf/jetway/pkg/ssim"
 	"github.com/adamf/jetway/pkg/store"
+	"github.com/adamf/jetway/pkg/tfm"
 	"github.com/adamf/jetway/pkg/typeb"
 )
 
@@ -80,6 +81,10 @@ type decoded struct {
 	AFTN *aftn.Message
 	ATS  *ats.Message
 	ATFM *atfm.Message
+	// Advisory is set when the text is an advisory of the FAA's command
+	// centre: a ground delay program, a ground stop, an airspace flow
+	// program or a route.
+	Advisory *tfm.Advisory
 	// OOOI is an aircraft's datalink report -- out, off, on, in -- forwarded
 	// by the service provider over Type B.
 	OOOI *acars.Message
@@ -347,6 +352,23 @@ func (g *Gateway) decodeAFTN(peer *Peer, raw []byte) (*decoded, error) {
 		}
 		d.ATFM = m
 		d.Kind = "ATFM/" + string(m.Title) + "/" + m.ARCID
+		return d, nil
+	}
+	if tfm.Looks(env.Text) {
+		// An advisory of the FAA's command centre. It is about an airport
+		// or an airspace, and about no single flight.
+		a, err := tfm.Parse(env.Text)
+		if err != nil {
+			d.Kind = "TFM"
+			d.Diagnostics = append(d.Diagnostics, store.Diagnostic{
+				Layer: "tfm", Severity: "warn", Code: "unreadable_advisory", Detail: err.Error(),
+			})
+			d.Unreadable = err.Error()
+			return d, nil
+		}
+		d.Advisory = a
+		element, _, _ := strings.Cut(a.Facility, "/")
+		d.Kind = "TFM/" + string(a.Kind) + "/" + element
 		return d, nil
 	}
 	if !ats.Looks(env.Text) {

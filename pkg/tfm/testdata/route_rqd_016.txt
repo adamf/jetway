@@ -1,0 +1,45 @@
+ATCSCC ADVZY 016 DCC 12/23/2026 ROUTE RQD /FL
+
+RAW TEXT:
+
+NAME: NYSATS_TO_FL_PARTIAL
+CONSTRAINED AREA: ZNY/ZJX/ZDC
+REASON: VOLUME
+INCLUDE TRAFFIC: KCDW/KHPN/KMMU/KTEB DEPARTURES TO 
+                 KAPF/KFMY/KMCO/KMKY/KPIE/KRSW/KSRQ/KTPA
+FACILITIES INCLUDED: ZDC/ZID/ZJX/ZMA/ZNY/ZTL
+FLIGHT STATUS: ALL_FLIGHTS
+VALID: ETD 231100 TO 231700
+PROBABILITY OF EXTENSION: MODERATE
+REMARKS: WATRS ROUTES EXEMPT.
+ASSOCIATED RESTRICTIONS: 
+MODIFICATIONS: 
+ROUTES:
+
+FROM:
+ORIG                                 ROUTE - ORIGIN SEGMENTS
+----                                 -----------------------
+KMMU KCDW KHPN                       >LANNA J48 CSN FANPO Q40 ALEAN 
+                                     VXV                            
+KTEB                                 >PARKE J6 HVQ SPAYD VXV        
+
+
+TO:
+DEST                                 ROUTE - DESTINATION SEGMENTS
+----                                 ----------------------------
+KAPF                                 VXV THRSR HONID Q81 NICKI      
+                                     PLYER< PIKKR7                  
+KFMY                                 VXV THRSR HONID Q81 NICKI      
+                                     PLYER< TYNEE4                  
+KMCO                                 VXV THRSR ZJAYX< GRNCH5        
+KMKY                                 VXV THRSR HONID Q81 NICKI      
+                                     PLYER< PIKKR7                  
+KPIE                                 VXV THRSR HONID< BANGZ2        
+KRSW                                 VXV THRSR HONID Q81 NICKI      
+                                     PLYER< TYNEE4                  
+KSRQ                                 VXV THRSR HONID< BANGZ2        
+KTPA                                 VXV THRSR HONID< MAATY6        
+
+TMI ID: RRDCC517
+230017-231700
+26/12/23 00:17  DCCOPS.lxstn32

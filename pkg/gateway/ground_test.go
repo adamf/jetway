@@ -16,6 +16,7 @@ import (
 	"github.com/adamf/jetway/pkg/dcs"
 	"github.com/adamf/jetway/pkg/pnl"
 	"github.com/adamf/jetway/pkg/store"
+	"github.com/adamf/jetway/pkg/tfm"
 	"github.com/adamf/jetway/pkg/typeb"
 )
 
@@ -27,6 +28,7 @@ type recorder struct {
 	oooi     []*acars.Message
 	ats      []*ats.Message
 	atfm     []*atfm.Message
+	advs     []*tfm.Advisory
 	origins  []string
 	refuseOn string
 }
@@ -45,6 +47,12 @@ func (r *recorder) ATS(ctx context.Context, m *ats.Message, env *aftn.Message) e
 
 func (r *recorder) ATFM(ctx context.Context, m *atfm.Message, env *aftn.Message) error {
 	r.atfm = append(r.atfm, m)
+	r.origins = append(r.origins, env.Originator)
+	return nil
+}
+
+func (r *recorder) Advisory(ctx context.Context, a *tfm.Advisory, env *aftn.Message) error {
+	r.advs = append(r.advs, a)
 	r.origins = append(r.origins, env.Originator)
 	return nil
 }
@@ -259,6 +267,64 @@ func TestGroundReceivesSlotMessages(t *testing.T) {
 	gw.Ground = GroundFuncs{}
 	if res, err := gw.Ingest(ctx, "net", raw); err != nil || res.Status != store.StatusApplied {
 		t.Errorf("unlistened slot: %+v %v", res, err)
+	}
+}
+
+// An advisory of the FAA's command centre reaches the operations centre
+// through the same seam, with its envelope, and is filed under its own
+// kind. The text is that of advisory 090 of 23 December 2026. A Ground
+// that does not listen has the advisory filed. A text that begins as an
+// advisory and cannot be read goes to the dead letter queue.
+func TestGroundReceivesAdvisories(t *testing.T) {
+	gw, rec := carrierNode(t)
+	gw.Identity.AFTNAddress = "KDENUALX"
+	ctx := context.Background()
+	text := "ATCSCC ADVZY 090 ASE/ZDV 12/23/2026 CDM GROUND STOP\nCTL ELEMENT: ASE\nELEMENT TYPE: APT\nADL TIME: 1910Z\nGROUND STOP PERIOD: 23/1855Z - 23/2015Z\n" +
+		"DEP FACILITIES INCLUDED: (2ndTier) ZLA ZAU ZLC ZHU ZFW ZOB ZDV ZOA\n ZSE ZKC ZME ZID ZAB ZMP\nPREVIOUS TOTAL, MAXIMUM, AVERAGE DELAYS: 0 / 0 / 0\n" +
+		"NEW TOTAL, MAXIMUM, AVERAGE DELAYS: 453 / 71 / 50\nPROBABILITY OF EXTENSION: MEDIUM\nIMPACTING CONDITION: WEATHER / WIND\nCOMMENTS:\n231910-232115\n26/12/23 19:11"
+	send := func(text string) *Result {
+		t.Helper()
+		env := &aftn.Message{TransmissionID: "DCC090", Priority: aftn.PriorityRegularity, Addressees: []string{"KDENUALX"},
+			FilingTime: "231911", Originator: "KCFCZDZX", Text: text}
+		raw, err := env.Encode(aftn.EncodeOptions{CRLF: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := gw.Ingest(ctx, "net", raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	res := send(text)
+	if res.Status != store.StatusApplied {
+		t.Errorf("the advisory has the status %s", res.Status)
+	}
+	if len(rec.advs) != 1 || rec.advs[0].Kind != tfm.KindGS || rec.advs[0].Stop == nil || rec.advs[0].Stop.New.Total != 453 || len(rec.advs[0].Stop.Scope.Facilities) != 14 ||
+		rec.advs[0].Effective.To.Compact() != "232115" || rec.origins[len(rec.origins)-1] != "KCFCZDZX" {
+		t.Errorf("the advisory was not handed over: %+v %v", rec.advs, rec.origins)
+	}
+	if msg, _ := gw.Store.GetMessage(ctx, res.MessageID); msg == nil || msg.Format != store.FormatAFTN || msg.Kind != "TFM/GS/ASE" {
+		t.Errorf("the advisory is filed as %+v", msg)
+	}
+	// A stop with a period that is no period is not read.
+	bad := send(strings.Replace(text, "23/1855Z - 23/2015Z", "LATER", 1))
+	if msg, _ := gw.Store.GetMessage(ctx, bad.MessageID); bad.Status == store.StatusApplied || msg == nil || msg.Kind != "TFM" || len(rec.advs) != 1 {
+		t.Errorf("the advisory that cannot be read has the status %s and is filed as %+v", bad.Status, msg)
+	}
+	// With no listener the advisory is filed.
+	gw.Ground = GroundFuncs{}
+	if res := send(text); res.Status != store.StatusApplied {
+		t.Errorf("the advisory with no listener has the status %s", res.Status)
+	}
+	// A function is a listener.
+	heard := ""
+	gw.Ground = GroundFuncs{OnAdvisory: func(ctx context.Context, a *tfm.Advisory, env *aftn.Message) error {
+		heard = a.Stop.Element + " from " + env.Originator
+		return nil
+	}}
+	if send(text); heard != "ASE from KCFCZDZX" {
+		t.Errorf("the function heard %q", heard)
 	}
 }
 

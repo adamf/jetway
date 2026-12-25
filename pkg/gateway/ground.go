@@ -12,6 +12,7 @@ import (
 	"github.com/adamf/jetway/pkg/dcs"
 	"github.com/adamf/jetway/pkg/pnl"
 	"github.com/adamf/jetway/pkg/store"
+	"github.com/adamf/jetway/pkg/tfm"
 	"github.com/adamf/jetway/pkg/typeb"
 )
 
@@ -50,6 +51,15 @@ type ATFMReceiver interface {
 	ATFM(ctx context.Context, m *atfm.Message, envelope *aftn.Message) error
 }
 
+// AdvisoryReceiver is the optional half of Ground that an operations
+// centre adds to hear the advisories of the FAA's command centre: a ground
+// delay program, a ground stop, an airspace flow program or a required
+// route, with the AFTN envelope that it came in. A Ground that does not
+// implement it has the advisories filed.
+type AdvisoryReceiver interface {
+	Advisory(ctx context.Context, a *tfm.Advisory, envelope *aftn.Message) error
+}
+
 // TracingReceiver is the optional half of Ground a bag office adds to
 // hear the tracing files: a bag that did not arrive (AHL), a bag on hand
 // that nobody claimed (OHD), and a bag forwarded to its passenger (FWD).
@@ -69,6 +79,7 @@ type GroundFuncs struct {
 	OnDatalink  func(ctx context.Context, m *acars.Message, origin typeb.Address) error
 	OnATS       func(ctx context.Context, m *ats.Message, envelope *aftn.Message) error
 	OnATFM      func(ctx context.Context, m *atfm.Message, envelope *aftn.Message) error
+	OnAdvisory  func(ctx context.Context, a *tfm.Advisory, envelope *aftn.Message) error
 	OnTracing   func(ctx context.Context, f *baggage.TracingFile, origin typeb.Address) error
 }
 
@@ -78,6 +89,14 @@ func (g GroundFuncs) Tracing(ctx context.Context, f *baggage.TracingFile, origin
 		return nil
 	}
 	return g.OnTracing(ctx, f, origin)
+}
+
+// Advisory implements AdvisoryReceiver.
+func (g GroundFuncs) Advisory(ctx context.Context, a *tfm.Advisory, envelope *aftn.Message) error {
+	if g.OnAdvisory == nil {
+		return nil
+	}
+	return g.OnAdvisory(ctx, a, envelope)
 }
 
 // ATFM implements ATFMReceiver.

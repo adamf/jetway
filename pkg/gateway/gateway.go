@@ -786,6 +786,20 @@ func (g *Gateway) process(ctx context.Context, peer *Peer, msg *store.Message, r
 		g.trace(msg.ID, "atfm", "slot message filed")
 		return nil
 	}
+	// An advisory of the FAA's command centre. Only an operations centre
+	// that says it listens hears it. For each other node the advisory is
+	// filed.
+	if dec.Advisory != nil {
+		if r, ok := g.Ground.(AdvisoryReceiver); ok && g.Ground != nil {
+			return g.toGround(ctx, msg, res, "tfm", func() error {
+				return r.Advisory(ctx, dec.Advisory, dec.AFTN)
+			})
+		}
+		msg.Status = store.StatusApplied
+		res.Status = store.StatusApplied
+		g.trace(msg.ID, "tfm", "advisory filed")
+		return nil
+	}
 	if dec.AFTN != nil {
 		// Free text on the aeronautical network: filed, and that is all.
 		msg.Status = store.StatusApplied
