@@ -90,12 +90,15 @@ type BookingSSR struct {
 
 // BookingRequest is what the distribution side receives from an agent.
 type BookingRequest struct {
-	Passengers   []BookingPassenger `json:"passengers"`
-	Segments     []BookingSegment   `json:"segments"`
-	SSRs         []BookingSSR       `json:"ssrs,omitempty"`
-	Contact      string             `json:"contact,omitempty"`
-	ReceivedFrom string             `json:"received_from,omitempty"`
-	Agent        string             `json:"agent,omitempty"`
+	Passengers []BookingPassenger `json:"passengers"`
+	// Group makes the booking a group's: its seats are the group's size,
+	// and it needs no passenger (group.go).
+	Group        *BookingGroup    `json:"group,omitempty"`
+	Segments     []BookingSegment `json:"segments"`
+	SSRs         []BookingSSR     `json:"ssrs,omitempty"`
+	Contact      string           `json:"contact,omitempty"`
+	ReceivedFrom string           `json:"received_from,omitempty"`
+	Agent        string           `json:"agent,omitempty"`
 	// Channel says where the booking came from: the console API, an NDC order,
 	// a partner message. It is carried onto the record and onto the span,
 	// because "how much comes through NDC" is a question somebody asks.
@@ -147,7 +150,11 @@ func (r *BookingRequest) Validate() error { return r.validate(time.Now().UTC()) 
 // validate is Validate against a caller-supplied clock, so a gateway driving
 // time resolves booking dates in the same "today" it stamps everything else.
 func (r *BookingRequest) validate(now time.Time) error {
-	if len(r.Passengers) == 0 {
+	if r.Group != nil {
+		if err := r.Group.validate(r.Passengers); err != nil {
+			return err
+		}
+	} else if len(r.Passengers) == 0 {
 		return fmt.Errorf("booking needs at least one passenger")
 	}
 	if len(r.Segments) == 0 {
@@ -251,6 +258,13 @@ func (g *Gateway) Book(ctx context.Context, req *BookingRequest) (*BookResult, e
 		if seats <= 0 {
 			seats = len(req.Passengers)
 		}
+		if req.Group != nil {
+			// A group holds its seats, with a name or with none.
+			seats = req.Group.Size
+			if !g.Own(upper(s.Carrier)) {
+				return nil, fmt.Errorf("segment %d: a group is booked on the node's own flights, and %s%s is another carrier's", i+1, upper(s.Carrier), s.FlightNum)
+			}
+		}
 		seg := pnr.Segment{
 			Type: pnr.SegmentAir, Carrier: upper(s.Carrier), FlightNum: s.FlightNum,
 			Class: upper(s.Class), Brand: s.Brand, Depart: depart, WireDate: pnr.FormatDate(depart),
@@ -286,6 +300,10 @@ func (g *Gateway) Book(ctx context.Context, req *BookingRequest) (*BookResult, e
 			Sensitive: sensitiveSSR(upper(s.Code)),
 		})
 	}
+	if req.Group != nil {
+		rec.Group = &pnr.Group{Name: upper(strings.TrimSpace(req.Group.Name)), Size: req.Group.Size}
+		rec.SSRs = append(rec.SSRs, groupSSR(g.Identity.Designator, rec.Group))
+	}
 	if req.Contact != "" {
 		rec.Contacts = append(rec.Contacts, pnr.Contact{Type: "phone", Text: req.Contact})
 	}
@@ -306,6 +324,9 @@ func (g *Gateway) Book(ctx context.Context, req *BookingRequest) (*BookResult, e
 		if err := storeQuote(rec, req.Quote, now); err != nil {
 			return nil, err
 		}
+	} else if req.Group != nil && len(rec.Passengers) == 0 {
+		// A group with no names has no passenger to price. Its fare is
+		// agreed with the carrier, and the record says it in GRPF.
 	} else if err := g.price(rec, priced); err != nil {
 		return nil, err
 	}

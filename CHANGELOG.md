@@ -5,7 +5,7 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
-## v0.1.NEXT — A fare has a brand
+## v0.1.NEXT — A fare has a brand, and a record can be a group's
 - A carrier sells 1 cabin as several products, and a fare had a class and
   no product. `fare.Brand` is a brand: a code, a name, a tier, a free
   baggage allowance and features, each `included`, `chargeable` or `not
@@ -33,6 +33,24 @@ global airline traffic -- the widening exercise surface is the test plan.
   it. A flight that another carrier sells has no brand.
 - `docs/protocols.md` has the pages that were read. ATPCO's record layouts
   and its letters for a feature were not read.
+- A record can be a group's. `pnr.Group` is the group's name and the
+  seats that it holds, and `PNR.Unnamed` is the seats with no name yet. A
+  booking request with `group` needs no passenger: it holds the group's
+  seats on the node's own flights and carries the service request `GRPS`.
+  `Gateway.NameGroup` adds names, up to the seats with no name.
+  `Gateway.ReduceGroup` gives seats with no name back: the record, its
+  segments and `GRPS` lose them, and the node's inventory sells them
+  again. It refuses to leave fewer than 10 seats.
+- A name of a name list has its party or group identification:
+  `2DOE/JACKMR/JANEMS-C3` is `pnl.Name.Group` `C` and `GroupSeats` 3, and
+  the name is no longer read with the identification in it.
+  `pnl.Name.GroupName` is the `.C/` element. The airport keeps the group
+  of each passenger in `dcs.Passenger.Group`.
+- PNRGOV carries a group that has no names as `TIF+NAME:G`, and reads it
+  back as a group with the seats of its flights. Such a record was left
+  out of a push before.
+- Not built: a group on another carrier's flight. The element that
+  carries a group's name in an AIRIMP message was not read.
 
 ## v0.1.126 — A carrier's own departure control changes the coupons of its tickets
 - A coupon was open from the sale until another carrier's ticket control

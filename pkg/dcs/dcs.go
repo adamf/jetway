@@ -181,6 +181,10 @@ type Passenger struct {
 	// Party groups the names that arrived on one name item. They check in
 	// and sit together unless the agent says otherwise.
 	Party string `json:"party"`
+	// Group is the group that the passenger travels with, where the name
+	// list says one: the name of the item's group name element, or the
+	// letters of its party or group identification.
+	Group string `json:"group,omitempty"`
 	// Class is the booking class from the group heading; Compartment is the
 	// cabin it maps to (F, C or Y).
 	Class       string        `json:"class"`
@@ -905,6 +909,15 @@ func elementValue(elements []string, prefix string) string {
 	return ""
 }
 
+// groupOf is the group that a name item belongs to: the name of its group
+// name element, or the letters of its party or group identification.
+func groupOf(n pnl.Name) string {
+	if name := n.GroupName(); name != "" {
+		return name
+	}
+	return n.Group
+}
+
 // addNames turns one name item into passengers.
 func (f *Flight) addNames(g pnl.Group, n pnl.Name, now time.Time) {
 	key := partyKey(n)
@@ -938,7 +951,7 @@ func (f *Flight) addNames(g pnl.Group, n pnl.Name, now time.Time) {
 	for i := 0; i < party; i++ {
 		ssrs, ticket := parsed.forPassenger(i)
 		p := &Passenger{
-			ID: f.nextID, Surname: n.Surname, Given: givens[i], Locator: loc, Party: key,
+			ID: f.nextID, Surname: n.Surname, Given: givens[i], Locator: loc, Party: key, Group: groupOf(n),
 			Class: g.Class, Compartment: f.compartmentFor(g.Class), Dest: g.Dest,
 			Type: typeOf(givens[i], ssrs), SSRs: ssrs, Ticket: ticket, Elements: parsed.rest,
 			Status: StatusListed,

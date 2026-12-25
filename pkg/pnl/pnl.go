@@ -44,6 +44,13 @@ type Name struct {
 	// Givens are the given-name-and-title runs, one per person, exactly as
 	// the wire carries them: RUIMR, ANAMRS, TIAGOMSTR.
 	Givens []string
+	// Group and GroupSeats are the party or group identification that ends
+	// the name: 1 or 2 letters, and the seats of the whole party or group.
+	// 2DOE/JACKMR/JANEMS-C3 is 2 of the 3 passengers of party C. Each item
+	// of 1 group has the same letters and the same count. The seats that a
+	// group holds with no name are an item with the surname ZZ: 7ZZ/STCR-A8.
+	Group      string
+	GroupSeats int
 	// Elements are the dotted items after the name, verbatim: .L/A1B2C3 is
 	// the record locator, .R/VGML HK1 a service request. Kept as text
 	// because the airport reads them forward; nothing here acts on them.
@@ -157,6 +164,7 @@ func Continue(last *Name, line string) {
 	if strings.HasPrefix(t, "/") {
 		more, rest, _ := strings.Cut(t, " ")
 		last.Givens = append(last.Givens, strings.Split(strings.TrimPrefix(more, "/"), "/")...)
+		last.splitGroup()
 		t = strings.TrimSpace(rest)
 	}
 	last.Elements = append(last.Elements, splitElements(t)...)
@@ -185,6 +193,9 @@ func nameLines(n Name) []string {
 			cur = " "
 		}
 		cur += "/" + g
+	}
+	if n.Group != "" && n.GroupSeats > 0 {
+		cur += fmt.Sprintf("-%s%d", n.Group, n.GroupSeats)
 	}
 	for _, e := range n.Elements {
 		if len(cur)+1+len(e) > maxNameLine {
@@ -447,6 +458,7 @@ func parseName(t string) (Name, error) {
 		return Name{}, fmt.Errorf("pnl: name item %q lacks a surname", t)
 	}
 	n.Givens = append(n.Givens, parts[1:]...)
+	n.splitGroup()
 	// Everything after the name is elements; dotted items may carry spaces
 	// (.R/VGML HK1), so split on the dots, not the blanks.
 	rest := strings.TrimSpace(strings.TrimPrefix(t, head))
@@ -454,6 +466,45 @@ func parseName(t string) (Name, error) {
 		n.Elements = append(n.Elements, e)
 	}
 	return n, nil
+}
+
+// splitGroup takes the party or group identification off the end of the
+// name: a hyphen, 1 or 2 letters and the seats of the party. A surname
+// with a hyphen has no digits after it, and stays whole.
+func (n *Name) splitGroup() {
+	last := &n.Surname
+	if len(n.Givens) > 0 {
+		last = &n.Givens[len(n.Givens)-1]
+	}
+	i := strings.LastIndex(*last, "-")
+	if i < 0 {
+		return
+	}
+	id := (*last)[i+1:]
+	k := 0
+	for k < len(id) && id[k] >= 'A' && id[k] <= 'Z' {
+		k++
+	}
+	if k < 1 || k > 2 || k == len(id) {
+		return
+	}
+	seats, err := strconv.Atoi(id[k:])
+	if err != nil || seats <= 0 {
+		return
+	}
+	n.Group, n.GroupSeats = id[:k], seats
+	*last = (*last)[:i]
+}
+
+// GroupName is the name of the item's corporate or group name element,
+// .C/, or "" when it has none.
+func (n Name) GroupName() string {
+	for _, e := range n.Elements {
+		if strings.HasPrefix(e, ".C/") {
+			return strings.TrimSpace(strings.TrimPrefix(e, ".C/"))
+		}
+	}
+	return ""
 }
 
 func splitElements(rest string) []string {

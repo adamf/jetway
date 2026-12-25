@@ -145,6 +145,7 @@ func clonePNR(p *pnr.PNR) *pnr.PNR {
 		t.RefundedAt = clonePtr(t.RefundedAt)
 		t.ExchangedFrom = clonePtr(t.ExchangedFrom)
 	}
+	c.Group = clonePtr(p.Group)
 	c.SplitTo = cloneSlice(p.SplitTo)
 	c.Unparsed = cloneSlice(p.Unparsed)
 	return &c

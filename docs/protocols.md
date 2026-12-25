@@ -449,6 +449,58 @@ from the ticket, and no ticket message here carries the fare basis code.
 The settlement files do not yet have the coupon's allowance: the caller
 that builds them sets `bsp.Segment.Baggage`.
 
+## Groups (`pkg/pnr`, `pkg/gateway`, `pkg/pnl`, `pkg/dcs`, `pkg/padis`)
+
+A group is 10 or more passengers who travel together. Its record is made
+with a name for the group and a count of seats, and with no passenger.
+The names are added afterwards. The structure here is from public pages.
+
+| What | Where it was read |
+| --- | --- |
+| "Ten or more passengers traveling together constitutes a group." | Travelport, Smartpoint help, "Groups" |
+| A group record is made with a group name and a count, `N.G/10WASHINGTON TOUR`. Names are added afterwards, and "the number against the group name is decreased". | The same page, and Travelport's format guide, "Name Field" |
+| "When a group booking is created a GRPS SSR is automatically transmitted to the airline at end transaction." | Travelport's format guide, "Name Field" |
+| `GRPS` is "Passengers traveling together using a common identity", and `GRPF` is "Group fare, specify fare code" | A public list of Amadeus service request codes, gdshelp.blogspot.com |
+| A name of a name list ends with a party or group identification: a hyphen, 1 or 2 letters and the "total number of seats in the party/group", as in `2DOE/JACKMR/JANEMS-C3` | A public reproduction of the data element directory for passenger messages, wiki.aviabit.ru |
+| `.C/` is the corporate or group name element of a name list, `.C/CARNAVAL/TOUR/ONE` | The same page |
+| For seats that are blocked with no name "the surname is shown as ZZ preceded by number of seats to be blocked", `7ZZ/STCR-A8` | The same page |
+| A PNRGOV record of "a group booking with no individual names" has `TIF+SEETHE WORLD:G` | The TIF segment of the open source GTAS parser, github.com/redpine42/GTAS |
+
+`pnr.Group` is the group of a record: its name, and the seats that it
+holds. `PNR.Unnamed` is the seats that have no passenger's name yet. A
+record of no group has no `Group`.
+
+A booking request with `group` is a group's. It needs no passenger. Each
+segment holds the group's seats, and the record has the service request
+`GRPS` with the seats and the group's name. `Gateway.NameGroup` adds the
+names of passengers. Each passenger who holds a seat takes 1 of the seats
+with no name, and an infant on a lap takes none. `Gateway.ReduceGroup`
+gives seats back. The group, its segments and `GRPS` lose the seats, and
+the node's own inventory has them to sell again. It takes no seat that a
+named passenger holds, and it refuses to leave fewer than 10 seats.
+Frontier's group page says that a group that is reduced to fewer than 10
+passengers must cancel.
+
+`pnl.Name` has the identification as `Group` and `GroupSeats`. Before
+this version the identification was read as a part of the last given
+name. `pnl.Name.GroupName` is the name of the `.C/` element.
+`dcs.Passenger.Group` is the group of a passenger at the airport: the
+name of the element, or the letters of the identification. Seats with
+the surname `ZZ` are listed as passengers whose name is not known, as a
+party count over the names given already was.
+
+`padis.BuildPNRGOV` writes a group that has no names as a `TIF` with the
+group's name and the qualifier `G`. `padis.ParsePNRGOV` reads it as a
+group whose size is the seats of its flights. A group with names goes
+with its names.
+
+Known limitations: a group is booked on the node's own flights. The
+element that carries a group's name in an AIRIMP message was not read on
+a public page, so a group is not sent to another carrier. The free text
+of `GRPS` is the group's name here. The form of that text on the wire
+was not read. PNRGOV does not say how many seats of a group with some
+names have none.
+
 ## AIRIMP (`pkg/airimp`)
 
 AIRIMP is the reservation message grammar carried inside Type B text.

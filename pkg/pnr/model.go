@@ -302,6 +302,9 @@ type PNR struct {
 	// Tickets are the documents issued against this record. A booking with no
 	// ticket is a booking that will be cancelled when its time limit passes.
 	Tickets []Ticket `json:"tickets,omitempty"`
+	// Group is set on the record of a group: its name and the seats that
+	// it holds, with a name or with none (group.go).
+	Group *Group `json:"group,omitempty"`
 
 	// SplitFrom is the locator this record was divided out of. SplitTo lists
 	// the records divided out of it.

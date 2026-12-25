@@ -157,7 +157,7 @@ func hhmm(t time.Time) string {
 
 func govRecordSegments(r GovRecord, p *GovPush, o BuildOptions) []edifact.Segment {
 	rec := r.PNR
-	if rec == nil || len(rec.Passengers) == 0 {
+	if rec == nil || (len(rec.Passengers) == 0 && rec.Group == nil) {
 		return nil
 	}
 	air := 0
@@ -186,6 +186,11 @@ func govRecordSegments(r GovRecord, p *GovPush, o BuildOptions) []edifact.Segmen
 		out = append(out, edifact.Seg("DAT", edifact.Comp("700", rec.UpdatedAt.UTC().Format("020106"), rec.UpdatedAt.UTC().Format("1504"))))
 	}
 	out = append(out, edifact.Seg("ORG", edifact.Comp(o.text(party), o.text(rec.Origin.Agent))))
+	if rec.Group != nil && len(rec.Passengers) == 0 {
+		// A group booking with no individual names: the group's name, with
+		// the qualifier G.
+		out = append(out, edifact.Seg("TIF", edifact.Comp(o.text(rec.Group.Name), "G")))
+	}
 	for _, pax := range rec.Passengers {
 		out = append(out, tifOne(pax, o))
 		for _, ff := range pax.FrequentFlyer {
@@ -412,6 +417,12 @@ func ParsePNRGOV(m edifact.Message) (*GovPush, error) {
 				ci.PaxRef = ref
 				continue
 			}
+			if s.Get(0, 1) == "G" {
+				// A group booking with no individual names. The seats are
+				// those of its flights.
+				rec.PNR.Group = &pnr.Group{Name: s.Get(0, 0)}
+				continue
+			}
 			given, title := pnr.SplitTitle(s.Get(1, 0))
 			paxCount++
 			if ref == 0 {
@@ -431,6 +442,9 @@ func ParsePNRGOV(m edifact.Message) (*GovPush, error) {
 			if seg != nil && !tail && !checkin {
 				seg.Seats = atoiOr(s.Value(0), 1)
 				seg.Status = s.Value(1)
+				if g := rec.PNR.Group; g != nil && seg.Seats > g.Size {
+					g.Size = seg.Seats
+				}
 			}
 		case "SSR":
 			if rec == nil || tail || checkin {
