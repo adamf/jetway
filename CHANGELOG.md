@@ -5,6 +5,35 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
+## v0.1.NEXT — A fare has a brand
+- A carrier sells 1 cabin as several products, and a fare had a class and
+  no product. `fare.Brand` is a brand: a code, a name, a tier, a free
+  baggage allowance and features, each `included`, `chargeable` or `not
+  offered`. `fare.Fare.Brand` names the brand that a fare is a fare of. A
+  tariff that has brands implements `fare.Brander`, and `fare.Filing` has
+  them under `brands`.
+- Pricing follows the brand. `fare.Segment.Brand` is the brand that a
+  segment is booked in, and only a fare of that brand pays for it. With no
+  brand the cheapest fare of the class pays. The lowest fare search stays
+  in the brand that is asked for. A class with a fare and none of the brand
+  is refused as `brand not filed in the class`.
+- The record keeps the brand: `pnr.Segment.Brand`, `pnr.FareComponent.Brand`
+  and, on a ticket, `pnr.Coupon.Baggage` with the brand's allowance. A
+  booking request names the brand of each segment. The gateway prices the
+  booking in it and refuses a seller's quote of another brand.
+- An NDC order carries the brand as a price class. `OrderCreateRQ` is read
+  with its `PriceClassList` and each item's `PriceClassRef`.
+  `ndc.BuildOrderViewWith` writes a fare component with the reference for
+  each segment that has a brand, and lists each price class 1 time. The
+  structure is that of the 17.2 schema as Iberia's public documentation
+  gives it.
+- A passenger who is moved keeps the brand. `gateway.AddSegment` puts the
+  brand of the request on the new segment. `pkg/irops` asks for a new
+  flight in the brand of the cancelled segment when the same carrier sells
+  it. A flight that another carrier sells has no brand.
+- `docs/protocols.md` has the pages that were read. ATPCO's record layouts
+  and its letters for a feature were not read.
+
 ## v0.1.126 — A carrier's own departure control changes the coupons of its tickets
 - A coupon was open from the sale until another carrier's ticket control
   message changed it. A node that is a carrier's own reservation system had

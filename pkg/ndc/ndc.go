@@ -127,6 +127,58 @@ type OwnedID struct {
 type OfferItem struct {
 	ID      OwnedID  `xml:"OfferItemID"`
 	Flights []Flight `xml:"OfferItemType>DetailedFlightItem>OriginDestination>Flight"`
+	// PriceClassRef names the price class of the item's fare: the brand
+	// that the traveller chose. It is the reference that an OrderViewRS
+	// has on a fare component, read here in the request.
+	PriceClassRef string `xml:"FareDetail>FareComponent>PriceClassRef"`
+}
+
+// PriceClass is a brand as an NDC message of the 17.2 schema carries it:
+// a key that the message's own references name, a commercial name, a
+// code, and lines of description. IATA's guidance says that a price class
+// can convey a branded fare or a fare family, and that a fare component
+// is associated to one by reference. docs/protocols.md has the pages.
+type PriceClass struct {
+	ID   string `xml:"PriceClassID,attr"`
+	Name string `xml:"Name"`
+	Code string `xml:"Code"`
+	// Descriptions is nil for a price class with no description, so that
+	// the element is absent and not empty.
+	Descriptions *Descriptions `xml:"Descriptions,omitempty"`
+}
+
+// Descriptions is the lines of a price class's description.
+type Descriptions struct {
+	Lines []Description `xml:"Description"`
+}
+
+// Description is 1 line of a price class's description.
+type Description struct {
+	Text string `xml:"Text"`
+}
+
+// NewPriceClass is a price class with its lines of description.
+func NewPriceClass(id, name, code string, texts ...string) PriceClass {
+	pc := PriceClass{ID: id, Name: name, Code: code}
+	for _, t := range texts {
+		if pc.Descriptions == nil {
+			pc.Descriptions = &Descriptions{}
+		}
+		pc.Descriptions.Lines = append(pc.Descriptions.Lines, Description{Text: t})
+	}
+	return pc
+}
+
+// Texts is the lines of the price class's description.
+func (p PriceClass) Texts() []string {
+	if p.Descriptions == nil {
+		return nil
+	}
+	out := make([]string, 0, len(p.Descriptions.Lines))
+	for _, d := range p.Descriptions.Lines {
+		out = append(out, d.Text)
+	}
+	return out
 }
 
 // OrderCreateRQ asks for an order to be created.
@@ -138,6 +190,20 @@ type OrderCreateRQ struct {
 	// OfferRef is the offer named by a shopping response, when one is quoted.
 	OfferRef      OwnedID `xml:"Query>OrderItems>ShoppingResponse>Offers>Offer>OfferID"`
 	OfferRefOwner string  `xml:"Query>OrderItems>ShoppingResponse>Owner"`
+	// PriceClasses are the price classes that the items' references name.
+	PriceClasses []PriceClass `xml:"Query>DataLists>PriceClassList>PriceClass"`
+}
+
+// brandOf is the code of the price class that a reference names, in
+// capital letters, or "" when the message has no such price class.
+func (m *OrderCreateRQ) brandOf(ref string) string {
+	ref = strings.TrimSpace(ref)
+	for _, pc := range m.PriceClasses {
+		if ref != "" && pc.ID == ref {
+			return strings.ToUpper(strings.TrimSpace(pc.Code))
+		}
+	}
+	return ""
 }
 
 // OrderRetrieveRQ asks for an existing order.
@@ -310,6 +376,7 @@ func (m *OrderCreateRQ) ToRecord(receivedAt time.Time) (*pnr.PNR, error) {
 				OperatingCarrier: strings.ToUpper(f.OperatingCarrier),
 				FlightNum:        f.MarketingNumber,
 				Class:            strings.ToUpper(f.ClassOfService),
+				Brand:            m.brandOf(item.PriceClassRef),
 				Depart:           depart,
 				WireDate:         pnr.FormatDate(depart),
 				DepartTime:       compactTime(f.DepartureTime),

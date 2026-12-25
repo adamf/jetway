@@ -360,6 +360,95 @@ A primary account number must never be written to a message log that has no
 encryption at rest. Both rules cannot hold at once. The gateway therefore
 rejects a payload that carries a card number before capture, with a `422`.
 
+### The price class of an order
+
+An order can name the brand of a fare. The 17.2 schema calls it a price
+class. IATA's guidance for the standard says that a price class "can be
+used to convey branding related to e.g, Branded Fares / Fare Families", and
+that a fare component is associated to a price class by reference. Iberia's
+public documentation of its 17.2 messages gives the structure:
+
+```
+PriceClassList > PriceClass[@PriceClassID] > Name, Code,
+                 Descriptions > Description > Text
+OrderViewRS/Response/Order/OrderItems/OrderItem/FareDetail/FareComponent/PriceClassRef
+```
+
+`ndc.BuildOrderViewWith` writes that structure. A segment that has a brand
+has a fare component with its fare basis code, its booking class and a
+`PriceClassRef`. The response lists each price class 1 time, with the name
+and the description lines that the caller gives. The HTTP surface takes
+them from the brands of the node's tariff. A segment with no brand has no
+fare detail, and an order with no brand has no list.
+
+`OrderCreateRQ` is read the same way. An item's `PriceClassRef` names a
+price class of the message's own `DataLists`, and the code of that price
+class is the brand of the item's segments. The request path is this
+project's reading: the pages that were read show the structure in the
+response. A reference that names no price class of the message is no brand.
+
+Known limitations: the list is under `Response/DataLists`, beside the
+passenger list. Iberia's page writes the path of the definition with no
+`Response`. The later schemas (20.2, 21.3) name the reference
+`PriceClassRefID` and make the key an element, and are not implemented.
+The 18.1 schema was not read on any page.
+
+The pages: IATA's "Price Classes"
+(standards.atlassian.net/wiki/spaces/EASD/pages/574718057), and Iberia's
+"PriceClassList 17.2" and "OrderViewRS 17.2"
+(transform.atlassian.net/wiki/spaces/NDCDOC/pages/3968074612 and
+/4093772590).
+
+## Branded fares (`pkg/fare`, `pkg/pnr`, `pkg/gateway`)
+
+A carrier sells 1 cabin as several products: a basic fare, a standard fare
+and a flexible fare. Each product is a brand. ATPCO's Branded Fares data is
+how carriers file them. ATPCO's own record layouts are licensed and were
+not read. The structure here is from public pages.
+
+| What | Where it was read |
+| --- | --- |
+| A brand bundles a fare with options such as "refundability and miles accrual" and "a pre-reserved seat, baggage, and meal" | ATPCO, info.atpco.net/what-is-branded-fare |
+| What a brand includes is filed as optional services of the type "Z – BRANDED FARES", each with a sub code and a commercial name | ATPCO's Fare Manager help, faremanager.atpco.net, "Create and Update Services" |
+| "Each brand exists as a tier in relation to other brands within an airline program." | Travelport, support.travelport.com, uAPI "Branded Fares" |
+| An attribute of a brand is `Included`, `Chargeable` or `Not Offered` | Travelport, JSON Air API reference, "Full Brand Pricing" |
+| A carrier's data says which fares are fares of a brand: a character of the fare basis code, the fare type code, the booking code | Delta, pro.delta.com, "New Fare Basis Code Structure" |
+| A ticket's coupon has the free baggage allowance | IATA DISH 23, the coupon records that `pkg/bsp` writes |
+
+`fare.Brand` is a brand: a carrier, a code, a name, a programme, a cabin, a
+tier from 1, a free baggage allowance as a ticket prints it, and features.
+A `fare.Feature` is a service with 1 of the 3 applications. The service
+codes are the caller's: ATPCO's sub codes were not read. `fare.Fare.Brand`
+names the brand that a fare is a fare of, so a class can have a fare for
+each brand. A tariff that has brands implements `fare.Brander`.
+
+Pricing follows the brand. `fare.Segment.Brand` is the brand that a segment
+is booked in, and only a fare of that brand pays for it. A segment with no
+brand takes the cheapest fare of its class, of any brand. The lowest fare
+search stays in the brand that is asked for. `fare.SegmentFare.Brand` says
+which brand paid. A class that has a fare, and none of the brand, is
+refused as `brand not filed in the class`.
+
+The record keeps the brand. `pnr.Segment.Brand` is the brand that the
+passenger chose, and `pnr.FareComponent.Brand` the brand of each fare
+component. A booking request names it for each segment. The gateway prices
+the booking in that brand, and refuses a seller's quote of another brand.
+When a ticket is issued, `pnr.Coupon.Baggage` has the allowance of the
+segment's brand. `pkg/ancillary` already reads a passenger's brand in a
+price list (`Rule.Brands`).
+
+A passenger who is moved keeps the brand. `Gateway.AddSegment` puts the
+brand of the request on the new segment. The reaccommodation of `pkg/irops`
+asks for each new flight in the brand of the cancelled segment when the
+same carrier sells that flight. A brand is a carrier's own product, and a
+flight that another carrier sells has none.
+
+Known limitations: a teletype or EDIFACT sell does not carry the brand. A
+carrier that takes a booking from a distribution system learns the fare
+from the ticket, and no ticket message here carries the fare basis code.
+The settlement files do not yet have the coupon's allowance: the caller
+that builds them sets `bsp.Segment.Baggage`.
+
 ## AIRIMP (`pkg/airimp`)
 
 AIRIMP is the reservation message grammar carried inside Type B text.

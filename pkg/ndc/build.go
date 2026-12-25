@@ -44,6 +44,18 @@ type bookingReference struct {
 type orderItem struct {
 	ID      OwnedID      `xml:"OrderItemID"`
 	Flights []viewFlight `xml:"FlightItem>OriginDestination>Flight"`
+	// Fare is the item's fare component, for a segment that has a brand:
+	// the fare basis, the booking class and the reference to the price
+	// class. The element is absent for a segment with no brand.
+	Fare *fareComponent `xml:"FareDetail>FareComponent,omitempty"`
+}
+
+// fareComponent is a fare component as an OrderViewRS of the 17.2 schema
+// has it under an order item.
+type fareComponent struct {
+	Basis         string `xml:"FareBasis>FareBasisCode>Code,omitempty"`
+	RBD           string `xml:"FareBasis>RBD,omitempty"`
+	PriceClassRef string `xml:"PriceClassRef"`
 }
 
 type viewPassenger struct {
@@ -73,6 +85,14 @@ type errorsBlock struct {
 type responseBlock struct {
 	Order *order          `xml:"Order,omitempty"`
 	Pax   []viewPassenger `xml:"DataLists>PassengerList>Passenger,omitempty"`
+	// PriceClasses stands next to the passengers: the encoder puts 2
+	// fields that name 1 parent into 1 DataLists element. It is nil for an
+	// order with no brand, so that the list is absent and not empty.
+	PriceClasses *priceClassList `xml:"DataLists>PriceClassList,omitempty"`
+}
+
+type priceClassList struct {
+	Classes []PriceClass `xml:"PriceClass"`
 }
 
 // OrderViewRS is the response carrying an order.
@@ -94,10 +114,39 @@ type OrderViewRS struct {
 // the reference both sides already use, and minting a second identifier would
 // mean keeping the two in step forever.
 func BuildOrderView(rec *pnr.PNR, owner string) ([]byte, error) {
+	return BuildOrderViewWith(rec, owner, nil)
+}
+
+// BuildOrderViewWith is BuildOrderView with the price classes of the
+// record's brands, as the caller's tariff names them. A segment that has
+// a brand has a fare component with a reference to the price class whose
+// code is the brand's, and the response lists each such price class 1
+// time. A brand that classes does not have is listed with its code as its
+// key and as its name.
+func BuildOrderViewWith(rec *pnr.PNR, owner string, classes []PriceClass) ([]byte, error) {
 	if rec == nil {
 		return nil, fmt.Errorf("ndc: no record to render")
 	}
 	o := &order{ID: OwnedID{Owner: owner, Value: rec.RecordLocator}}
+	var used []PriceClass
+	priceClass := func(brand string) string {
+		for _, pc := range used {
+			if strings.EqualFold(pc.Code, brand) {
+				return pc.ID
+			}
+		}
+		pc := PriceClass{ID: brand, Name: brand, Code: brand}
+		for _, c := range classes {
+			if strings.EqualFold(c.Code, brand) {
+				pc = c
+				if pc.ID == "" {
+					pc.ID = brand
+				}
+			}
+		}
+		used = append(used, pc)
+		return pc.ID
+	}
 
 	// The carrier's own references matter more to the requester than ours: they
 	// are what the carrier will recognise if anybody rings them up.
@@ -128,10 +177,14 @@ func BuildOrderView(rec *pnr.PNR, owner string) ([]byte, error) {
 		if s.OperatingCarrier != "" && s.OperatingCarrier != s.Carrier {
 			f.OperatingCarrier = &carrierID{AirlineID: s.OperatingCarrier}
 		}
-		o.Items = append(o.Items, orderItem{
+		item := orderItem{
 			ID:      OwnedID{Owner: owner, Value: strconv.Itoa(s.Ref)},
 			Flights: []viewFlight{f},
-		})
+		}
+		if s.Brand != "" {
+			item.Fare = &fareComponent{Basis: s.FareBasis, RBD: s.Class, PriceClassRef: priceClass(s.Brand)}
+		}
+		o.Items = append(o.Items, item)
 	}
 
 	for _, t := range rec.Ticketing {
@@ -142,6 +195,9 @@ func BuildOrderView(rec *pnr.PNR, owner string) ([]byte, error) {
 	}
 
 	rs := &OrderViewRS{NS: Namespace, Success: &struct{}{}, Response: &responseBlock{Order: o}}
+	if len(used) > 0 {
+		rs.Response.PriceClasses = &priceClassList{Classes: used}
+	}
 	for _, p := range rec.Passengers {
 		rs.Response.Pax = append(rs.Response.Pax, viewPassenger{
 			ObjectKey: "T" + strconv.Itoa(p.Ref),

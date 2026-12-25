@@ -9,6 +9,7 @@ import (
 
 	"github.com/adamf/jetway/pkg/airimp"
 	"github.com/adamf/jetway/pkg/edifact"
+	"github.com/adamf/jetway/pkg/fare"
 	"github.com/adamf/jetway/pkg/padis"
 	"github.com/adamf/jetway/pkg/pnr"
 	"github.com/adamf/jetway/pkg/store"
@@ -189,7 +190,7 @@ func (g *Gateway) issueFor(ctx context.Context, rec *pnr.PNR, pax pnr.Passenger,
 			amount, currency := couponValue(rec, pax.Ref, s.Ref)
 			t.Coupons = append(t.Coupons, pnr.Coupon{
 				Number: j + 1, SegmentRef: s.Ref, Status: pnr.CouponOpen,
-				Amount: amount, Currency: currency,
+				Amount: amount, Currency: currency, Baggage: g.allowance(s),
 			})
 		}
 		for j, n := range numbers {
@@ -200,6 +201,15 @@ func (g *Gateway) issueFor(ctx context.Context, rec *pnr.PNR, pax pnr.Passenger,
 		out = append(out, t)
 	}
 	return out, nil
+}
+
+// allowance is the free baggage allowance of a segment's brand, as the
+// coupon prints it, where the node's tariff has the brand and the brand
+// states one. A node with no tariff, and a segment with no brand, have
+// none.
+func (g *Gateway) allowance(s *pnr.Segment) string {
+	b, _ := fare.BrandOf(g.Tariff, s.Carrier, s.Brand)
+	return b.Baggage
 }
 
 // nextTicketNumber allocates a document number.

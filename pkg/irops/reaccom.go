@@ -346,7 +346,7 @@ func (e *Engine) reroute(ctx context.Context, it *store.QueueItem, rec *pnr.PNR,
 						continue
 					}
 				}
-				sg := e.ask(ctx, locator, c, cl, t.Seats, "rebooked from "+dead.Describe()+": "+it.Reason)
+				sg := e.ask(ctx, locator, c, cl, keptBrand(dead, c), t.Seats, "rebooked from "+dead.Describe()+": "+it.Reason)
 				if sg.Ref == 0 {
 					continue
 				}
@@ -396,13 +396,24 @@ func (e *Engine) reroute(ctx context.Context, it *store.QueueItem, rec *pnr.PNR,
 	return nil, ErrNoAlternative
 }
 
-// ask puts a leg on the record in a class and waits for the answer. It
-// returns the segment as it stands then. Its Ref is 0 when the leg could
-// not be put on the record at all.
-func (e *Engine) ask(ctx context.Context, locator string, c Candidate, class string, seats int, reason string) pnr.Segment {
+// keptBrand is the brand that a passenger keeps on a new flight: the
+// brand of the cancelled segment when the same carrier sells the new
+// flight. A brand is a carrier's own product, so a flight that another
+// carrier sells has none.
+func keptBrand(dead *pnr.Segment, c Candidate) string {
+	if dead == nil || !strings.EqualFold(dead.Carrier, c.Carrier) {
+		return ""
+	}
+	return dead.Brand
+}
+
+// ask puts a leg on the record in a class and a brand, and waits for the
+// answer. It returns the segment as it stands then. Its Ref is 0 when
+// the leg could not be put on the record at all.
+func (e *Engine) ask(ctx context.Context, locator string, c Candidate, class, brand string, seats int, reason string) pnr.Segment {
 	wire := pnr.FormatDate(c.Depart)
 	seg := gateway.BookingSegment{
-		Carrier: c.Carrier, FlightNum: c.FlightNum, Class: class, Date: wire,
+		Carrier: c.Carrier, FlightNum: c.FlightNum, Class: class, Brand: brand, Date: wire,
 		Board: c.Board, Off: c.Off, Seats: seats,
 		DepartTime: c.DepartTime, ArriveTime: c.ArriveTime,
 	}

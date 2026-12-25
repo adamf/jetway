@@ -324,7 +324,7 @@ func (e *Engine) Rebook(ctx context.Context, it *store.QueueItem) (*Outcome, err
 		}
 		tried++
 		seg := gateway.BookingSegment{
-			Carrier: c.Carrier, FlightNum: c.FlightNum, Class: class, Date: wire,
+			Carrier: c.Carrier, FlightNum: c.FlightNum, Class: class, Brand: keptBrand(dead, c), Date: wire,
 			Board: c.Board, Off: c.Off, Seats: dead.Seats,
 			DepartTime: c.DepartTime, ArriveTime: c.ArriveTime,
 		}

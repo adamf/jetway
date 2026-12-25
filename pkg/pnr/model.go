@@ -117,6 +117,10 @@ type Segment struct {
 	Off   string `json:"off,omitempty"`
 	// FareBasis is the fare the segment was priced under, when it was.
 	FareBasis string `json:"fare_basis,omitempty"`
+	// Brand is the code of the brand that the segment is booked in, where
+	// the carrier sells by brand: the product that the passenger chose.
+	// The pricing takes a fare of this brand and no other.
+	Brand string `json:"brand,omitempty"`
 
 	// Status is the current holding status: HK, HL, HN and so on. A segment we
 	// have requested but not heard back on sits at HN.
@@ -219,11 +223,13 @@ type Pricing struct {
 type FareComponent struct {
 	Carrier string `json:"carrier"`
 	Basis   string `json:"basis"`
-	From    int    `json:"from"`
-	To      int    `json:"to"`
-	Amount  int64  `json:"amount"`
-	Unit    int    `json:"unit"`
-	Kind    string `json:"kind,omitempty"`
+	// Brand is the brand of the component's fare, or "".
+	Brand  string `json:"brand,omitempty"`
+	From   int    `json:"from"`
+	To     int    `json:"to"`
+	Amount int64  `json:"amount"`
+	Unit   int    `json:"unit"`
+	Kind   string `json:"kind,omitempty"`
 }
 
 // PassengerPricing is one passenger's share: the fare basis per segment in

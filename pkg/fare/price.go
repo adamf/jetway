@@ -25,6 +25,10 @@ type Segment struct {
 	// between the segments it covers by their miles, and a routing's
 	// mileage limit counts them; unknown, the division is equal.
 	Miles int
+	// Brand, when set, is the brand that the segment is booked in: only a
+	// fare of that brand pays for it. Empty takes a fare of any brand, and
+	// the cheapest wins.
+	Brand string
 }
 
 // Request is an itinerary and who is travelling on it.
@@ -58,6 +62,8 @@ type SegmentFare struct {
 	Basis string `json:"basis"`
 	Class string `json:"class"`
 	Base  Money  `json:"base"`
+	// Brand is the brand of the fare that pays for the segment, or "".
+	Brand string `json:"brand,omitempty"`
 }
 
 // TaxLine is one tax on one passenger's ticket.
@@ -166,6 +172,7 @@ type pricing struct {
 	// why is the refusal to report if nothing sells.
 	why      failure
 	filed    []bool // a fare in the class exists for some run covering the segment
+	offBrand []bool // a fare in the class exists there, of another brand than the segment's
 	best     int64
 	bestSet  []Component
 	bestUnit []Unit
@@ -225,9 +232,12 @@ func Price(t Tariff, req Request) (*Quote, error) {
 	if p.purchased.IsZero() {
 		p.purchased = time.Now().UTC()
 	}
-	p.filed = make([]bool, p.n)
+	p.filed, p.offBrand = make([]bool, p.n), make([]bool, p.n)
 	p.gather()
 	for i, ok := range p.filed {
+		if !ok && p.offBrand[i] {
+			return nil, &ErrNoFare{Segment: req.Segments[i], Reason: "brand not filed in the class"}
+		}
 		if !ok {
 			return nil, &ErrNoFare{Segment: req.Segments[i], Reason: "class not filed on the market"}
 		}
@@ -277,6 +287,7 @@ func (p *pricing) gather() {
 func (p *pricing) consider(i, j int, f Fare) {
 	run := p.req.Segments[i : j+1]
 	classes := make([]string, len(run))
+	other := false
 	for k, s := range run {
 		want := f.Class
 		if !strings.EqualFold(s.Carrier, f.Carrier) {
@@ -294,7 +305,19 @@ func (p *pricing) consider(i, j int, f Fare) {
 		} else if !strings.EqualFold(s.Class, want) {
 			return
 		}
+		// A segment that is booked in a brand is paid for by a fare of
+		// that brand and by no other.
+		if s.Brand != "" && !strings.EqualFold(s.Brand, f.Brand) {
+			other = true
+		}
 		classes[k] = strings.ToUpper(want)
+	}
+	if other {
+		// The class has a fare on this run, and it is of another brand.
+		for k := i; k <= j; k++ {
+			p.offBrand[k] = true
+		}
+		return
 	}
 	// From here the fare is filed for the class on this run; a refusal is
 	// a rule's.
@@ -743,8 +766,8 @@ func (p *pricing) quote() *Quote {
 	// of the component carries them, equally otherwise; the odd cents go
 	// to the first segment.
 	type share struct {
-		basis, class string
-		amount       int64
+		basis, class, brand string
+		amount              int64
 	}
 	shares := make([]share, p.n)
 	for _, c := range p.bestSet {
@@ -762,7 +785,7 @@ func (p *pricing) quote() *Quote {
 			if known && miles > 0 {
 				part = c.Amount.Amount * int64(segs[k].Miles) / int64(miles)
 			}
-			shares[k] = share{basis: c.Fare.Basis, class: p.classes[k], amount: part}
+			shares[k] = share{basis: c.Fare.Basis, class: p.classes[k], brand: c.Fare.Brand, amount: part}
 			given += part
 		}
 		shares[c.From].amount += c.Amount.Amount - given
@@ -781,7 +804,7 @@ func (p *pricing) quote() *Quote {
 		pq := PassengerQuote{Type: pt}
 		for _, sh := range shares {
 			base := Money{Amount: sh.amount, Currency: cur}.Scale(discount)
-			pq.Segments = append(pq.Segments, SegmentFare{Basis: sh.basis, Class: sh.class, Base: base})
+			pq.Segments = append(pq.Segments, SegmentFare{Basis: sh.basis, Class: sh.class, Base: base, Brand: sh.brand})
 			pq.Base = pq.Base.Add(base)
 		}
 		for _, tx := range taxes {

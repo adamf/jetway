@@ -200,6 +200,9 @@ type Fare struct {
 	Class       string `json:"class"`
 	// Basis is the fare basis code the ticket prints: YOW, MHE7NR, KLX21.
 	Basis string `json:"basis"`
+	// Brand is the code of the brand that the fare is a fare of, where the
+	// carrier sells by brand (brand.go). Empty is a fare of no brand.
+	Brand string `json:"brand,omitempty"`
 	// OneWay is what one fare component costs. A fare tagged RoundTrip is
 	// half a round trip: it may not be sold in a one-way priceable unit,
 	// so it takes a second fare and a return to use it.
@@ -283,6 +286,9 @@ type Tariff interface {
 type Filing struct {
 	Filed  []Fare `json:"fares"`
 	Levies []Tax  `json:"taxes"`
+	// Products are the brands of the carriers that sell by brand. A fare
+	// of the filing names its brand by the brand's code.
+	Products []Brand `json:"brands,omitempty"`
 
 	byMarket map[string][]Fare
 }
@@ -330,3 +336,15 @@ func (f *Filing) Fares(carrier, origin, destination string) []Fare {
 // TaxesFor implements Tariff: this simple filing is one set of taxes for
 // every carrier.
 func (f *Filing) TaxesFor(carrier string) []Tax { return f.Levies }
+
+// Brands implements Brander: the brands that the filing has for a
+// carrier. A brand with no carrier is every carrier's.
+func (f *Filing) Brands(carrier string) []Brand {
+	var out []Brand
+	for _, b := range f.Products {
+		if b.Carrier == "" || strings.EqualFold(b.Carrier, carrier) {
+			out = append(out, b)
+		}
+	}
+	return out
+}

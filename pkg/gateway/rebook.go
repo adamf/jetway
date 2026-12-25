@@ -44,7 +44,7 @@ func (g *Gateway) AddSegment(ctx context.Context, locator string, s BookingSegme
 		}
 		seg := pnr.Segment{
 			Type: pnr.SegmentAir, Carrier: upper(s.Carrier), FlightNum: s.FlightNum,
-			Class: upper(s.Class), Depart: depart, WireDate: pnr.FormatDate(depart),
+			Class: upper(s.Class), Brand: s.Brand, Depart: depart, WireDate: pnr.FormatDate(depart),
 			Board: upper(s.Board), Off: upper(s.Off),
 			DepartTime: s.DepartTime, ArriveTime: s.ArriveTime,
 			Status: "HN", Seats: seats,

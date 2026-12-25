@@ -65,6 +65,10 @@ type BookingSegment struct {
 	Carrier   string `json:"carrier"`
 	FlightNum string `json:"flight_num"`
 	Class     string `json:"class"`
+	// Brand is the brand that the passenger chose, where the carrier
+	// sells by brand. The pricing takes a fare of that brand. Empty takes
+	// the cheapest fare of the class.
+	Brand string `json:"brand,omitempty"`
 	// Date is DDMMM as an agent would enter it, e.g. "15JUN".
 	Date  string `json:"date"`
 	Board string `json:"board"`
@@ -249,7 +253,7 @@ func (g *Gateway) Book(ctx context.Context, req *BookingRequest) (*BookResult, e
 		}
 		seg := pnr.Segment{
 			Type: pnr.SegmentAir, Carrier: upper(s.Carrier), FlightNum: s.FlightNum,
-			Class: upper(s.Class), Depart: depart, WireDate: pnr.FormatDate(depart),
+			Class: upper(s.Class), Brand: s.Brand, Depart: depart, WireDate: pnr.FormatDate(depart),
 			Board: upper(s.Board), Off: upper(s.Off),
 			DepartTime: s.DepartTime, ArriveTime: s.ArriveTime,
 			// HN: we have asked and not yet heard back. A segment starts here
@@ -559,7 +563,7 @@ func (g *Gateway) price(rec *pnr.PNR, now time.Time) error {
 			continue
 		}
 		fs := fare.Segment{Carrier: s.Carrier, Origin: s.Board, Destination: s.Off, Class: s.Class, FlightNum: s.FlightNum,
-			Depart: clockOn(s.Depart, s.DepartTime)}
+			Depart: clockOn(s.Depart, s.DepartTime), Brand: s.Brand}
 		if s.ArriveTime != "" && s.DepartTime != "" {
 			fs.Arrive = clockOn(s.Depart, s.ArriveTime)
 			if fs.Arrive.Before(fs.Depart) {
@@ -614,6 +618,11 @@ func storeQuote(rec *pnr.PNR, q *fare.Quote, now time.Time) error {
 			if c := pq.Segments[k].Class; c != "" && !strings.EqualFold(c, rec.Segments[i].Class) {
 				return fmt.Errorf("gateway: the quote prices segment %d in %s and it is booked in %s", k+1, c, rec.Segments[i].Class)
 			}
+			// A booking that names a brand is not stored at the price of
+			// another brand.
+			if b := rec.Segments[i].Brand; b != "" && !strings.EqualFold(b, pq.Segments[k].Brand) {
+				return fmt.Errorf("gateway: the quote prices segment %d in the brand %q and it is booked in %s", k+1, pq.Segments[k].Brand, b)
+			}
 		}
 	}
 	return putQuote(rec, air, q, now)
@@ -625,7 +634,7 @@ func putQuote(rec *pnr.PNR, air []int, q *fare.Quote, now time.Time) error {
 	pr := &pnr.Pricing{Currency: q.Currency, Base: q.Base.Amount, Taxes: q.Taxes.Amount, Total: q.Total.Amount, PricedAt: now,
 		CarrierFees: q.CarrierFees.Amount, Calc: q.Calc}
 	for _, c := range q.Components {
-		fc := pnr.FareComponent{Carrier: c.Fare.Carrier, Basis: c.Fare.Basis, From: c.From, To: c.To, Amount: c.Amount.Amount, Unit: c.Unit}
+		fc := pnr.FareComponent{Carrier: c.Fare.Carrier, Basis: c.Fare.Basis, Brand: c.Fare.Brand, From: c.From, To: c.To, Amount: c.Amount.Amount, Unit: c.Unit}
 		if c.Unit < len(q.Units) {
 			fc.Kind = string(q.Units[c.Unit].Kind)
 		}
@@ -645,6 +654,8 @@ func putQuote(rec *pnr.PNR, air []int, q *fare.Quote, now time.Time) error {
 	for k, i := range air {
 		if len(q.Passengers) > 0 && k < len(q.Passengers[0].Segments) {
 			rec.Segments[i].FareBasis = q.Passengers[0].Segments[k].Basis
+			// The segment has the brand of the fare that paid for it.
+			rec.Segments[i].Brand = q.Passengers[0].Segments[k].Brand
 		}
 	}
 	rec.Pricing = pr

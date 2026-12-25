@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/adamf/jetway/pkg/fare"
 	"github.com/adamf/jetway/pkg/gateway"
 	"github.com/adamf/jetway/pkg/ndc"
 	"github.com/adamf/jetway/pkg/pnr"
@@ -72,7 +73,7 @@ func (s *Server) ndcCreate(ctx context.Context, w http.ResponseWriter, raw []byt
 		writeNDCError(w, http.StatusBadRequest, "400", "Order refused", err.Error())
 		return
 	}
-	writeOrderView(w, http.StatusOK, res.PNR, s.Gateway.Identity.Designator)
+	s.writeOrderView(w, http.StatusOK, res.PNR)
 }
 
 func (s *Server) ndcRetrieve(ctx context.Context, w http.ResponseWriter, raw []byte) {
@@ -87,7 +88,7 @@ func (s *Server) ndcRetrieve(ctx context.Context, w http.ResponseWriter, raw []b
 			"no record matches order "+m.OrderID())
 		return
 	}
-	writeOrderView(w, http.StatusOK, rec, s.Gateway.Identity.Designator)
+	s.writeOrderView(w, http.StatusOK, rec)
 }
 
 func (s *Server) ndcCancel(ctx context.Context, w http.ResponseWriter, raw []byte) {
@@ -103,7 +104,7 @@ func (s *Server) ndcCancel(ctx context.Context, w http.ResponseWriter, raw []byt
 		return
 	}
 	if rec.Status == pnr.StatusCancelled {
-		writeOrderView(w, http.StatusOK, rec, s.Gateway.Identity.Designator)
+		s.writeOrderView(w, http.StatusOK, rec)
 		return
 	}
 	res, err := s.Gateway.Cancel(ctx, m.OrderID(), gateway.CancelOptions{
@@ -127,7 +128,7 @@ func (s *Server) ndcCancel(ctx context.Context, w http.ResponseWriter, raw []byt
 		_, _ = w.Write(body)
 		return
 	}
-	writeOrderView(w, http.StatusOK, res.PNR, s.Gateway.Identity.Designator)
+	s.writeOrderView(w, http.StatusOK, res.PNR)
 }
 
 // bookingFromOrder maps an order onto the booking request the gateway takes.
@@ -152,7 +153,7 @@ func bookingFromOrder(m *ndc.OrderCreateRQ) (*gateway.BookingRequest, error) {
 	}
 	for _, s := range rec.Segments {
 		req.Segments = append(req.Segments, gateway.BookingSegment{
-			Carrier: s.Carrier, FlightNum: s.FlightNum, Class: s.Class,
+			Carrier: s.Carrier, FlightNum: s.FlightNum, Class: s.Class, Brand: s.Brand,
 			Date: s.WireDate, Board: s.Board, Off: s.Off, Seats: s.Seats,
 			DepartTime: s.DepartTime, ArriveTime: s.ArriveTime,
 		})
@@ -168,8 +169,41 @@ func bookingFromOrder(m *ndc.OrderCreateRQ) (*gateway.BookingRequest, error) {
 	return req, nil
 }
 
-func writeOrderView(w http.ResponseWriter, code int, rec *pnr.PNR, owner string) {
-	body, err := ndc.BuildOrderView(rec, owner)
+// priceClasses is the price classes of the brands that a record's
+// segments have, as the node's tariff names them: the brand's name and
+// code, and a line for each feature.
+func (s *Server) priceClasses(rec *pnr.PNR) []ndc.PriceClass {
+	var out []ndc.PriceClass
+	seen := map[string]bool{}
+	for _, sg := range rec.Segments {
+		key := sg.Carrier + "/" + sg.Brand
+		if sg.Brand == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		b, ok := fare.BrandOf(s.Gateway.Tariff, sg.Carrier, sg.Brand)
+		if !ok {
+			continue
+		}
+		name := b.Name
+		if name == "" {
+			name = b.Code
+		}
+		var texts []string
+		for _, f := range b.Features {
+			text := f.Text
+			if text == "" {
+				text = f.Service
+			}
+			texts = append(texts, text+": "+string(f.Application))
+		}
+		out = append(out, ndc.NewPriceClass(b.Code, name, b.Code, texts...))
+	}
+	return out
+}
+
+func (s *Server) writeOrderView(w http.ResponseWriter, code int, rec *pnr.PNR) {
+	body, err := ndc.BuildOrderViewWith(rec, s.Gateway.Identity.Designator, s.priceClasses(rec))
 	if err != nil {
 		writeNDCError(w, http.StatusInternalServerError, "500", "Cannot render order", err.Error())
 		return

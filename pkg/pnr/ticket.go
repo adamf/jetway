@@ -251,6 +251,11 @@ type Coupon struct {
 	// stated. This node prices nothing; the figure is carried, not computed.
 	Amount   string `json:"amount,omitempty"`
 	Currency string `json:"currency,omitempty"`
+
+	// Baggage is the free baggage allowance of a flight coupon, as the
+	// ticket prints it: 0PC, 1PC, 23K. It is the brand's where the fare
+	// has a brand that states one. Empty is not stated.
+	Baggage string `json:"baggage,omitempty"`
 }
 
 // MaxCoupons is how many flight coupons one ticket carries. An itinerary with
