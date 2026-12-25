@@ -5,7 +5,7 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
-## v0.1.NEXT — A fare has a brand, a record can be a group's, and a frequent flyer number travels
+## v0.1.127 — A fare has a brand, a record can be a group's, and a frequent flyer number travels
 - A carrier sells 1 cabin as several products, and a fare had a class and
   no product. `fare.Brand` is a brand: a code, a name, a tier, a free
   baggage allowance and features, each `included`, `chargeable` or `not
