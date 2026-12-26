@@ -109,3 +109,31 @@ func TestTableIsSelfConsistent(t *testing.T) {
 		}
 	}
 }
+
+// What an agent's acceptance of a schedule change does to a segment, code
+// by code, as Travelport's page "Accepting Schedule Changes" has it.
+func TestAccepted(t *testing.T) {
+	for _, c := range []struct {
+		status, now string
+		removed, ok bool
+	}{
+		{"TK", "HK", false, true}, {"KK", "HK", false, true}, {"KL", "HK", false, true}, {"SC", "HK", false, true},
+		{"TL", "HL", false, true}, {"US", "HL", false, true}, {"UU", "HL", false, true},
+		{"TN", "HN", false, true},
+		{"UN", "", true, true}, {"UC", "", true, true}, {"NO", "", true, true}, {"HX", "", true, true},
+		{"WK", "", true, true}, {"WL", "", true, true}, {"WN", "", true, true},
+		{"tk", "HK", false, true},
+		{"HK", "HK", false, false}, {"HL", "HL", false, false}, {"HN", "HN", false, false}, {"XX", "XX", false, false},
+		{"SS", "SS", false, false}, {"NN", "NN", false, false}, {"ZZ", "ZZ", false, false},
+	} {
+		now, removed, ok := Accepted(ActionCode(c.status))
+		if string(now) != c.now || removed != c.removed || ok != c.ok {
+			t.Errorf("%s: %q, removed %v, ok %v; want %q, %v, %v", c.status, now, removed, ok, c.now, c.removed, c.ok)
+		}
+	}
+	// TN is a reply with new times to a request: the requester holds a
+	// request.
+	if h, ok := ReplyTo("TN"); !ok || h != "HN" {
+		t.Errorf("the holding for the reply TN is %q (%v), want HN", h, ok)
+	}
+}

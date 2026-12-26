@@ -231,6 +231,14 @@ type Gateway struct {
 	// points it at a departure control system.
 	Ground Ground
 
+	// ScheduleStatus makes a schedule message change the status of the
+	// segments that it is about (accept.go). A confirmed segment of a
+	// flight that is cancelled becomes UN, "unable, flight does not
+	// operate", and a UN segment of a flight that is put back becomes TK.
+	// A segment whose times change becomes TK with or without it. Unset, a
+	// cancellation leaves the status as it is, and the task on the queue
+	// is the only word of it.
+	ScheduleStatus bool
 	// ScheduleScanLimit caps how many affected bookings one schedule message
 	// may queue. It is a blast-radius limit, not a search boundary: the
 	// lookup behind it searches every record regardless. Zero uses
@@ -1747,6 +1755,8 @@ func (g *Gateway) applySchedule(ctx context.Context, peer *Peer, msg *store.Mess
 
 	placed := 0
 	for _, rec := range recs {
+		// touched are the segments of the record that the message is about.
+		var touched []int
 		for i := range rec.Segments {
 			seg := &rec.Segments[i]
 			if !store.SegmentOnFlight(seg, want, wireDate) {
@@ -1755,6 +1765,7 @@ func (g *Gateway) applySchedule(ctx context.Context, peer *Peer, msg *store.Mess
 			if !flightMatches(seg, want, sm) {
 				continue
 			}
+			touched = append(touched, seg.Ref)
 			// The action is part of the reason code, so a later cancellation of
 			// a flight already retimed raises a second, distinct task rather
 			// than being swallowed as a duplicate of the first.
@@ -1774,6 +1785,10 @@ func (g *Gateway) applySchedule(ctx context.Context, peer *Peer, msg *store.Mess
 			// that is put back. New times are told when they are on the
 			// record (retime).
 			switch {
+			case seg.Status == "UN" && sm.Action == ssim.ActionReinstate:
+				// The flight was cancelled under this segment, and flies
+				// again.
+				g.Notify.Notify(ctx, rec, notify.Event{Kind: notify.Reinstated, Segment: *seg, At: msg.At})
 			case !holdsOrWaits(seg.Status):
 				// A segment that the carrier refused holds nothing to tell
 				// the passenger of.
@@ -1781,6 +1796,31 @@ func (g *Gateway) applySchedule(ctx context.Context, peer *Peer, msg *store.Mess
 				g.Notify.Notify(ctx, rec, notify.Event{Kind: notify.Cancelled, Segment: *seg, At: msg.At})
 			case sm.Action == ssim.ActionReinstate:
 				g.Notify.Notify(ctx, rec, notify.Event{Kind: notify.Reinstated, Segment: *seg, At: msg.At})
+			}
+		}
+		// The status of the schedule change goes on the record (accept.go).
+		if g.ScheduleStatus && len(touched) > 0 {
+			var to func(status string) string
+			switch sm.Action {
+			case ssim.ActionCancel:
+				to = func(status string) string {
+					if rescode.ActionCode(status).Confirmed() {
+						return "UN"
+					}
+					return ""
+				}
+			case ssim.ActionReinstate:
+				to = func(status string) string {
+					if status == "UN" {
+						return "TK"
+					}
+					return ""
+				}
+			}
+			if to != nil {
+				if _, err := g.scheduleStatus(ctx, rec, touched, to, msg); err != nil {
+					g.Log.Error("could not put the status of a schedule change on a record", "locator", rec.RecordLocator, "err", err)
+				}
 			}
 		}
 	}

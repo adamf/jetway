@@ -186,6 +186,12 @@ type Engine struct {
 	// cancelled one, and, from Reaccommodate, the cancellation itself to
 	// a passenger for whom nothing was found. Nil tells nobody.
 	Notify *notify.Notifier
+	// Advise, when set, says a record's booking is an agent's to accept.
+	// The flights that the engine then holds for the passenger have the
+	// status TK, and the record is on the schedule-change queue for the
+	// agent, who tells the customer and accepts (gateway.AcceptSchedule).
+	// Unset, the new flights are confirmed holdings and nobody is asked.
+	Advise func(rec *pnr.PNR) bool
 
 	mu    sync.Mutex
 	tried map[string]time.Time
@@ -355,6 +361,7 @@ func (e *Engine) Rebook(ctx context.Context, it *store.QueueItem) (*Outcome, err
 				e.log().Warn("irops: rebooked but could not work the queue item", "locator", rec.RecordLocator, "err", err)
 			}
 			e.log().Info("irops: rebooked", "locator", rec.RecordLocator, "from", dead.Describe(), "to", describe, "tried", tried)
+			e.advise(ctx, rec, []int{ref}, note)
 			if e.Notify != nil {
 				if now, err := e.Store.GetPNR(ctx, rec.RecordLocator); err == nil {
 					if held := now.SegmentByRef(ref); held != nil {
@@ -485,5 +492,16 @@ func (e *Engine) Run(ctx context.Context, every time.Duration) {
 				e.log().Info("irops: pass", "rebooked", n)
 			}
 		}
+	}
+}
+
+// advise puts the flights that the engine holds for a passenger in front of
+// the agent whose booking it is, when Advise says so.
+func (e *Engine) advise(ctx context.Context, rec *pnr.PNR, refs []int, note string) {
+	if e.Advise == nil || len(refs) == 0 || !e.Advise(rec) {
+		return
+	}
+	if _, err := e.Gateway.AdviseSchedule(ctx, rec.RecordLocator, gateway.AdviseOptions{Segments: refs, By: e.By, Reason: note + ": tell the passenger and accept"}); err != nil {
+		e.log().Warn("irops: the new flights were not put in front of the agent", "locator", rec.RecordLocator, "err", err)
 	}
 }

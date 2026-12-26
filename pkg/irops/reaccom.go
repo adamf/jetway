@@ -389,6 +389,7 @@ func (e *Engine) reroute(ctx context.Context, it *store.QueueItem, rec *pnr.PNR,
 			e.log().Warn("irops: rerouted but could not work the queue item", "locator", locator, "err", err)
 		}
 		e.log().Info("irops: rerouted", "locator", locator, "from", dead.Describe(), "to", strings.Join(legs, ", "), "kind", r.Kind, "tried", tried)
+		e.advise(ctx, rec, added, note)
 		e.Notify.Notify(ctx, rec, notify.Event{Kind: notify.Moved, Segment: *dead, To: now})
 		return &Outcome{Locator: locator, From: dead.Describe(), To: strings.Join(legs, ", "), Class: class, Tried: tried,
 			Kind: r.Kind, Legs: legs, Kept: len(kept), Seats: t.Seats, Held: now, Dropped: dropped}, nil

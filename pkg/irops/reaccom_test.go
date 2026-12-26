@@ -430,3 +430,78 @@ func TestTheAirlineLeavesAnotherSystemsBooking(t *testing.T) {
 		t.Errorf("the airline queued %d items for a booking that is not its to move", len(items))
 	}
 }
+
+// The new flights of an agent's booking are the agent's to accept. BA0117
+// has 2 bookings of 1 passenger, and BA0175 has room for both. The engine
+// is told that the first booking is an agent's. It moves both. The agent's
+// booking holds BA0175 as TK, and has 1 task on the schedule-change queue
+// for the agent. The other booking holds BA0175 as HK and has no task. The
+// agent accepts: the segment is HK, and the task is worked.
+func TestTheNewFlightsOfAnAgentsBookingAreTheAgentsToAccept(t *testing.T) {
+	ctx := context.Background()
+	gw, q, inv := airline(t, "BA", "LHRRMBA", map[string]int{"0117": 9, "0175": 9})
+	gw.Queues = q
+	day := depart(t, "16DEC")
+	dead := leg{"BA", "0117", "Y", "LHR", "JFK", "0900", "1200"}
+	agents := book(t, gw, "AGENTS", 1, dead)
+	time.Sleep(2 * time.Millisecond)
+	own := book(t, gw, "OWN", 1, dead)
+	e := &Engine{Gateway: gw, Store: gw.Store, Queues: q, By: "reaccom", ReplyTimeout: time.Second, Log: quiet(),
+		Routes: RouterFunc(func(ctx context.Context, tr Trip) ([]Routing, error) {
+			return []Routing{{Kind: "own flight", Legs: []Candidate{{Carrier: "BA", FlightNum: "0175", Board: "LHR", Off: "JFK", Depart: day, DepartTime: "1300"}}}}, nil
+		}),
+		Advise: func(rec *pnr.PNR) bool { return rec.RecordLocator == agents }}
+	if _, err := e.Reaccommodate(ctx, FlightRef{Carrier: "BA", FlightNum: "0117", Date: day, Board: "LHR"}, "aircraft unserviceable"); err != nil {
+		t.Fatal(err)
+	}
+	if got := live(t, gw.Store, agents); len(got) != 1 || got["0175"] != "TK" {
+		t.Errorf("the agent's booking holds %v, want BA0175 as TK", got)
+	}
+	if got := live(t, gw.Store, own); len(got) != 1 || got["0175"] != "HK" {
+		t.Errorf("the other booking holds %v, want BA0175 as HK", got)
+	}
+	if n := sold(inv, "0175"); n != 2 {
+		t.Errorf("BA0175 has %d seats sold, want 2: TK is a seat that is held", n)
+	}
+	items, _ := gw.Store.ListQueue(ctx, store.QueueFilter{Queue: store.QueueScheduleChange})
+	if len(items) != 1 || items[0].Locator != agents || items[0].Code != gateway.CodeScheduleMoved {
+		t.Fatalf("the pending tasks are %+v, want 1 for the agent's booking with the code %s", items, gateway.CodeScheduleMoved)
+	}
+	if _, err := gw.AcceptSchedule(ctx, agents, gateway.AcceptOptions{By: "agent"}); err != nil {
+		t.Fatal(err)
+	}
+	items, _ = gw.Store.ListQueue(ctx, store.QueueFilter{Queue: store.QueueScheduleChange})
+	if got := live(t, gw.Store, agents); got["0175"] != "HK" || len(items) != 0 {
+		t.Errorf("after the acceptance the booking holds %v with %d tasks pending, want BA0175 as HK and none", got, len(items))
+	}
+}
+
+// The first engine of this package, which reads flights over 1 city pair
+// from a Schedule, leaves an agent's new flight for the agent too. The
+// agent's booking is on the queue with the task of a cancellation. The
+// engine moves it to BA0175, and the booking holds that flight as TK.
+func TestTheFirstEngineLeavesAnAgentsNewFlightForTheAgent(t *testing.T) {
+	ctx := context.Background()
+	gw, q, _ := airline(t, "BA", "LHRRMBA", map[string]int{"0117": 9, "0175": 9})
+	gw.Queues = q
+	day := depart(t, "16DEC")
+	agents := book(t, gw, "AGENTS", 1, leg{"BA", "0117", "Y", "LHR", "JFK", "0900", "1200"})
+	rec, err := gw.Store.GetPNR(ctx, agents)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.PlaceForSegment(ctx, rec, &rec.Segments[0], store.QueueScheduleChange, "schedule_cnl", "BA0117 is cancelled", ""); err != nil {
+		t.Fatal(err)
+	}
+	e := &Engine{Gateway: gw, Store: gw.Store, Queues: q, By: "irops", ReplyTimeout: time.Second, Log: quiet(), AskCarriers: true,
+		Schedule: ScheduleFunc(func(ctx context.Context, dead pnr.Segment) ([]Candidate, error) {
+			return []Candidate{{Carrier: "BA", FlightNum: "0175", Board: "LHR", Off: "JFK", Depart: day, DepartTime: "1300"}}, nil
+		}),
+		Advise: func(rec *pnr.PNR) bool { return true }}
+	if n, err := e.Work(ctx); err != nil || n != 1 {
+		t.Fatalf("the engine moved %d bookings (%v), want 1", n, err)
+	}
+	if got := live(t, gw.Store, agents); len(got) != 1 || got["0175"] != "TK" {
+		t.Errorf("the agent's booking holds %v, want BA0175 as TK", got)
+	}
+}

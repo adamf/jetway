@@ -5,6 +5,31 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
+## v0.1.130 — A schedule change has its status in an agent's booking, and the agent accepts it
+- A distribution system that heard of a cancelled flight put the booking on
+  a queue and left the segment as it was. `Gateway.ScheduleStatus` makes a
+  schedule message change the status: a confirmed segment of a cancelled
+  flight becomes `UN`, and a `UN` segment of a flight that is put back
+  becomes `TK`. A passenger whose segment is `UN` is told that the flight
+  flies again. Unset, nothing changes. The practice is that the airline's
+  own system sends each booking its status in a teletype message. That
+  message was not read, so the status here comes from the schedule message.
+- `Gateway.AcceptSchedule` is an agent's acceptance of the schedule changes
+  of a record. `TK` becomes `HK`, `TL` becomes `HL`, and a segment that does
+  not operate comes off the record. It works the pending tasks of the
+  schedule-change queue for those segments. It sends no message to the
+  carrier. `rescode.Accepted` has the table, which is Travelport's.
+- `Gateway.AdviseSchedule` marks the flights that a passenger holds in
+  place of one that does not operate: `HK` becomes `TK`, and the record has
+  the task `schedule_moved` on the queue for the agent.
+- `irops.Engine.Advise` says a record's booking is an agent's to accept.
+  The flights that the engine then holds for the passenger are `TK` until
+  the agent accepts them.
+- `rescode` has `TN`, a reply with new times to a request. `ReplyTo` gives
+  `HN` for it.
+- `docs/protocols.md` has the pages that were read: 4 of Travelport's help
+  and 2 of Delta's for agencies. An airline can ask an agency for an
+  element of its own when a customer accepts, and none is built.
 ## v0.1.129 — A passenger who does not come loses the later flights of the booking
 - A record stayed as it was when a flight left without its passenger: each
   coupon was open, and the passenger held the seats of the later flights.

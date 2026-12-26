@@ -756,6 +756,40 @@ are defaults. A passenger with both contacts has a text message when the
 flight leaves on the day of the event or the day after. The passenger has
 an e-mail when the flight leaves later.
 
+## A schedule change in an agent's booking (`pkg/gateway`, `pkg/rescode`, `pkg/irops`)
+
+An airline that cancels or retimes a flight changes the status of the
+segment in each booking that a distribution system holds. The system puts
+the booking on a queue of the agency. The agent tells the customer, and
+then accepts the change, asks for another flight, or cancels. Each step
+was read on a public page.
+
+| Step | Page |
+| --- | --- |
+| `TK` is "Schedule Change. Advise passenger of new scheduled times", `TL` the same for a waitlisted segment, `UN` is "Unable - no flight", `HX` is "Cancel confirm hold" | Travelport, support.travelport.com, "PNR Status Codes" |
+| The flight that does not operate shows `UN`, and the flight on which the customer is re-accommodated shows `TK`. The booking goes to a queue of the agency. The agent must accept, modify or cancel | Travelport, "Flight disruption - NDC schedule changes" |
+| "You should advise your customer of the change", and the agent then changes the advice code: `TK` to `HK`, `TL` to `HL`, `TN` to `HN`. 1 entry also removes the items with `NO`, `UC`, `UN` or `HX` | Travelport, "Work booking files in queue" |
+| The acceptance "modifies either the status code of the segment or cancels unnecessary segments", with the codes by system | Travelport, "Accepting Schedule Changes" |
+| An airline sends its agencies a message for each booking, and asks for an element of its own when the customer accepts | Delta, pro.delta.com, "Schedule Change and Ticket Revalidation General Overview" |
+
+`Gateway.ScheduleStatus` puts the status on a record when a schedule
+message comes: `UN` for a confirmed segment of a cancelled flight, and
+`TK` for a `UN` segment of a flight that is put back. New times make a
+confirmed segment `TK` with or without it. `Gateway.AdviseSchedule` marks
+the flights that a passenger holds in place of a cancelled one as `TK`,
+and the reaccommodation engine calls it for a record that
+`irops.Engine.Advise` names as an agent's. `Gateway.AcceptSchedule` is the
+acceptance: it gives each segment the status of `rescode.Accepted`, takes
+off a segment that does not operate, and works the tasks of the queue.
+
+These are not built. The airline's own message with the status of each
+booking is a teletype message of AIRIMP, which is paid and was not read:
+the status here comes from the schedule message. No page describes a
+message to the airline when an agent accepts, and the acceptance sends
+none. Delta's own element for the customer's acceptance is 1 airline's
+rule. A queue has no agency of its own: a node that serves several
+agencies lists the tasks of a record by the record.
+
 ## UN/EDIFACT (`pkg/edifact`)
 
 `pkg/edifact` implements ISO 9735 syntax. This layer is exact. It is the most
@@ -885,14 +919,17 @@ these codes per link from the partner's agreement.
 | Category | Codes |
 | --- | --- |
 | Request | `NN` `LL` `SS` `DS` `GN` `PE` `RQ` |
-| Reply | `KK` `KL` `UC` `UN` `US` `UU` `NO` `TK` `TL` |
+| Reply | `KK` `KL` `UC` `UN` `US` `UU` `NO` `TK` `TL` `TN` |
 | Holding | `HK` `HL` `HN` `RR` `PN` |
 | Cancel | `XX` `XK` `HX` |
 | Advice | `SC` `WK` `WL` `WN` `IX` `DL` `MM` |
 
 `ReplyTo` maps a reply to the holding that a requester should record:
 `KK`→`HK`, `US`→`HL`, `UC`→ nothing held. Private bilateral codes parse and
-report an unknown category. They do not fail.
+report an unknown category. They do not fail. `Accepted` is what an agent's
+acceptance of a schedule change does to a segment: `TK`→`HK`, `TL`→`HL`,
+`TN`→`HN`, and a segment with `UN`, `UC`, `NO`, `HX`, `WK`, `WL` or `WN`
+comes off the record.
 
 ## Transport (`pkg/transport`)
 

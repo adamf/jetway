@@ -98,6 +98,7 @@ var Codes = map[ActionCode]CodeInfo{
 	"NO": {"NO", "no action taken", CatReply, false, false},
 	"TK": {"TK", "confirming, advise times changed", CatReply, true, false},
 	"TL": {"TL", "waitlisted, advise times changed", CatReply, false, true},
+	"TN": {"TN", "need, advise times changed", CatReply, false, false},
 
 	// Holdings.
 	"HK": {"HK", "holding confirmed", CatHolding, true, false},
@@ -158,8 +159,41 @@ func ReplyTo(reply ActionCode) (holding ActionCode, ok bool) {
 		return "HK", true
 	case "US", "UU", "TL":
 		return "HL", true
+	case "TN":
+		return "HN", true
 	case "UC", "UN", "NO":
 		return "", true // nothing is held; the segment is dropped
 	}
 	return "", false
+}
+
+// Accepted is what an agent's acceptance of a schedule change does to a
+// segment that has a status. now is the status that the segment then has.
+// removed says the segment comes off the record: the flight does not
+// operate, or the segment is the old one of a pair. ok is false for a
+// status that an acceptance leaves as it is.
+//
+// The table is Travelport's, from the page "Accepting Schedule Changes" of
+// its help for the Universal API, which gives the codes by system. This is
+// the union for the codes of this vocabulary:
+//
+//	KK, KL, SC, TK                 HK
+//	TL, US, UU                     HL
+//	TN                             HN
+//	HX, NO, UC, UN, WK, WL, WN     the segment is cancelled
+//
+// The page gives TN as PN for one system, and the page "Work booking files
+// in queue" of the same help gives HN. HN is taken.
+func Accepted(status ActionCode) (now ActionCode, removed, ok bool) {
+	switch strings.ToUpper(string(status)) {
+	case "KK", "KL", "SC", "TK":
+		return "HK", false, true
+	case "TL", "US", "UU":
+		return "HL", false, true
+	case "TN":
+		return "HN", false, true
+	case "HX", "NO", "UC", "UN", "WK", "WL", "WN":
+		return "", true, true
+	}
+	return status, false, false
 }
