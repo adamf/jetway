@@ -214,6 +214,11 @@ func TestWhatBecomesOfANoShowFollowsTheCarriersRuleAndTheFares(t *testing.T) {
 			whole: true, segments: "HK XX XX", coupons: "", cancelled: 2, released: 1, toldAA: 1,
 			events: []string{"no_show", "segment_cancelled", "segment_cancelled"}},
 		{name: "no ticket, and 1 of 2 came", req: NoShowRequest{Passengers: 1}, segments: "HK HK HK", coupons: ""},
+		// Departure control has no ticket number for the 2: each empty
+		// number is a passenger who did not come.
+		{name: "no ticket number at the airport", req: NoShowRequest{Documents: []string{"", ""}},
+			whole: true, segments: "HK XX XX", coupons: "", cancelled: 2, released: 1, toldAA: 1,
+			events: []string{"no_show", "segment_cancelled", "segment_cancelled"}},
 	} {
 		gw, sent, inv := hostNode(t)
 		ctx := context.Background()

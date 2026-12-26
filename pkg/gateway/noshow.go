@@ -15,7 +15,7 @@ import (
 // A passenger who does not come.
 //
 // A flight leaves, and a booked passenger did not check in or did not
-// board. Until v0.1.129 the record stayed as it was: each coupon was open,
+// board. Until v0.1.NEXT the record stayed as it was: each coupon was open,
 // and the passenger held the seats of the later flights of the booking.
 //
 // A carrier's tariff says what the carrier does. The tariff rule that the
@@ -39,6 +39,9 @@ type NoShowRequest struct {
 	Flight dcs.Key
 	// Documents are the ticket numbers of the passengers who did not come,
 	// as departure control has them from its name list (CouponChange).
+	// A text that is no ticket number is a passenger for whom departure
+	// control has none: the passenger is counted, and the outcome has the
+	// refusal.
 	Documents []string
 	// Passengers is how many passengers of the record did not come. A
 	// passenger of a record with no ticket has no document, and is counted
