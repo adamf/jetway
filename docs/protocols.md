@@ -852,6 +852,64 @@ configuration deviation list and no list of equipment that is not
 essential. A `Log` keeps its deferrals in memory: `Log.Deferrals` and
 `Log.Load` are for an operator that keeps them in a store of its own.
 
+## Dispatch (`pkg/dispatch`, `pkg/ats`)
+
+`dispatch.Build` works out the fuel plan of a flight from a `Request`. The
+plan has each part of the fuel by name and the total. With weights it has
+the zero fuel, take-off and landing weights against their limits. With a
+forecast it says whether the rules require a destination alternate. The
+package has no aircraft data. The caller gives the burn in the cruise and
+in a hold for 1 hour, the burn of the taxi for 1 minute, the speed, and the
+weights. A leg gives its minutes, or its distance in nautical miles with
+the wind along the track. A leg can also give its fuel, which the plan
+then uses as it is.
+
+A `Rules` value is the rules of 1 regime. 4 are shipped.
+
+| Rules | What it is | Read on |
+| --- | --- | --- |
+| `Domestic` | 14 CFR 121.639: the fuel to the airport of dispatch, then to the most distant alternate where one is required, then for 45 minutes at normal cruising fuel consumption | law.cornell.edu/cfr/text/14/121.639 |
+| `Flag` | 14 CFR 121.645(b): the fuel to the airport of release, then for 10 per cent of the time of that flight, then to the most distant alternate if one is required, then for 30 minutes at holding speed at 1,500 feet. Paragraph (c): 2 hours at normal cruising fuel consumption for a destination with no available alternate | law.cornell.edu/cfr/text/14/121.645 |
+| `FlagPropeller` | 14 CFR 121.641: after the alternate, 30 minutes and 15 per cent of the time to the 2 airports, or 90 minutes when that is less. Paragraph (b): 3 hours with no available alternate | law.cornell.edu/cfr/text/14/121.641 |
+| `EASA` | Point CAT.OP.MPA.181(c) of Regulation (EU) No 965/2012 and AMC1 to it: taxi, trip, contingency (5 per cent of the trip fuel, or 5 minutes at holding speed when that is more), destination alternate (15 minutes at holding speed with no alternate), final reserve (30 minutes at holding speed for a turbine engine), additional, extra and discretionary fuel | The copy of the regulation in the regulatory library of the Civil Aviation Authority of the United Kingdom, regulatorylibrary.caa.co.uk/965-2012/ |
+
+The alternate rule of each is a function of the `Rules` value.
+
+| Rules | No alternate is required when | Read on |
+| --- | --- | --- |
+| `Domestic` | 14 CFR 121.619(a): for 1 hour before and after the estimated time of arrival, the ceiling is at least 2,000 feet and the visibility at least 3 miles | law.cornell.edu/cfr/text/14/121.619 |
+| `Flag`, `FlagPropeller` | 14 CFR 121.621(a)(1): the flight is not more than 6 hours, the ceiling is at least 1,500 feet above the lowest circling MDA where a circling approach is required and authorized, or else at least 1,500 feet above the lowest published minimum or 2,000 feet, whichever is greater, and the visibility is at least 3 miles, or 2 miles more than the lowest applicable minimum | law.cornell.edu/cfr/text/14/121.621 |
+| `EASA` | Point CAT.OP.MPA.180(b): the flight is not more than 6 hours, 2 separate runways are usable, and the ceiling is at least 2,000 feet or the circling height and 500 feet, with a visibility of at least 5 km. An isolated aerodrome has no alternate | The same library, on its page of the regulation as it stood before 30 October 2025 |
+
+These parts are not built. 14 CFR 121.619 asks for a second alternate when
+the weather at the destination and at the first alternate is marginal, and
+does not say what marginal is. 14 CFR 121.645 gives no burn for the 10 per
+cent of the time: the package uses the cruise burn. The variations of the
+European scheme are not built: a contingency of 3 per cent with an
+en-route alternate, a statistical contingency, and the fuel of an isolated
+aerodrome. The regulation at eur-lex.europa.eu and EASA's own page of its
+rules gave no text to the tool that read them, so the European points were
+read on the copy of the United Kingdom, which keeps the numbering.
+
+The cost of weight is a figure of the caller. With `Performance.Carry` a
+flight burns more for each kilogram that it lands with over
+`Performance.Weight`, for each hour of the trip. The package gives no
+number for it.
+
+`pkg/ats` carries what a plan gives the flight plan. Field 16 has the
+alternates after the destination and the elapsed time. Item 19 is
+`Message.Supplementary`: the total fuel endurance is `E/` and 4 figures,
+and the persons on board are `P/`. `TypeSPL` is the supplementary flight
+plan. The forms are from EUROCONTROL's IFPS Users Manual, items 77, 105 and
+106, which is public. The manual says that item 19 is filed after the
+elements of item 18, that the plan which goes on to the units does not
+carry it, and that it goes out as an SPL when a unit asks. It shows the
+elements of item 19 after those of item 18 and does not show what divides
+the 2 in a filed plan. ICAO Doc 4444 has the form, and it is sold. The
+package writes item 19 as a field of its own, with a hyphen, and reads
+both forms. The manual was read in a text copy of it, and not on a web
+page.
+
 ## UN/EDIFACT (`pkg/edifact`)
 
 `pkg/edifact` implements ISO 9735 syntax. This layer is exact. It is the most

@@ -5,6 +5,42 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
+## v0.1.132 — The fuel plan of a flight under a set of rules, and item 19 of the flight plan
+- `pkg/dispatch` is new. `dispatch.Build` works out the fuel that a flight
+  must carry, part by part: taxi, trip, contingency, alternate, final
+  reserve, additional, extra, discretionary, and fuel for a later leg. The
+  inputs are the time or the distance of the route with the wind as a
+  component, the alternates, the taxi time and the rules. The package has
+  no aircraft data: the burn in the cruise and in a hold, the burn of the
+  taxi, the speed and the weights are inputs, and a leg can give its fuel
+  from the carrier's own figures.
+- A plan gives the weights of the flight against the limits that the
+  caller gives: zero fuel, take-off, landing, and the fuel that the tanks
+  hold. It gives the payload and the fuel that the flight can still take,
+  the endurance, and the minutes that the flight can hold at its
+  destination before it must leave for its alternate.
+- A plan says whether the rules require a destination alternate, with a
+  forecast and the minima of the destination that the caller gives.
+- 4 sets of rules are shipped, each a `Rules` value: `Domestic` (14 CFR
+  121.639), `Flag` (121.645), `FlagPropeller` (121.641) and `EASA` (the
+  basic fuel scheme of point CAT.OP.MPA.181 of Regulation (EU) No
+  965/2012). Their alternate rules are 14 CFR 121.619 and 121.621 and
+  point CAT.OP.MPA.180(b). Another regime is a `Rules` value that the
+  caller writes. `docs/protocols.md` names each page that was read, and
+  what is not built.
+- A heavier flight burns more when the caller gives the cost of weight
+  (`Performance.Carry` and `Performance.Weight`). `dispatch.Tanker` is the
+  money of fuel that a flight carries for a later leg.
+- `pkg/ats` has item 19 of the flight plan (`Message.Supplementary`) and
+  the supplementary flight plan message (`TypeSPL`). `ats.Endurance` is the
+  element E/ for a total fuel endurance. `Plan.File` puts the alternates of
+  a plan in field 16 and its endurance in item 19. The forms are from
+  EUROCONTROL's IFPS Users Manual. The manual does not show what divides
+  item 18 from item 19 in a filed plan: the package writes item 19 as a
+  field of its own, and reads both forms.
+- The tests have the figures of each rule worked by hand. 139 mutants of
+  the 2 packages were run. 11 lived at first, and each has a test now.
+
 ## v0.1.131 — The deferred defects of a fleet under a minimum equipment list
 - An operator had no place in jetway for a defect that it deferred. `pkg/mel`
   is the deferred defects of a fleet: `Item` is 1 item of the operator's

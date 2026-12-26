@@ -464,7 +464,8 @@ contribution available.
 | `pkg/ancillary` | A carrier's optional services and its price list for them: rules by cabin, class, brand, loyalty tier, itinerary, distance, flight time, moment of sale and unit, read by first match, with a price, "included" or "not offered" as the outcome |
 | `pkg/dcs` | Departure control: the manifest, check-in, seating, bag tagging, boarding, close; an oversold cabin, where a booked passenger waits for a seat, a volunteer gives one up, and a passenger still without one is denied boarding and not reported as a no-show; bag reconciliation at the door; through check-in for another carrier's connecting passengers; an aircraft substitution that re-seats the cabin; PFS, PTM, PSM, ETL, LDM, CPM; load control and the loadsheet |
 | `pkg/aftn` | The Aeronautical Fixed Telecommunication Network envelope (ICAO Annex 10 Vol II): priority, eight-letter addressee indicators, origin, ZCZC/NNNN |
-| `pkg/ats` | ICAO air traffic services messages (Doc 4444 Appendix 3): FPL, DEP, ARR, DLA, CNL, CHG |
+| `pkg/ats` | ICAO air traffic services messages (Doc 4444 Appendix 3): FPL, DEP, ARR, DLA, CNL, CHG and SPL, with the alternates of field 16 and the supplementary information of item 19 |
+| `pkg/dispatch` | The fuel plan of a flight under a set of rules: taxi, trip, contingency, alternate, final reserve and extra fuel, the weights against the limits, and whether the rules require a destination alternate with a forecast. 14 CFR 121.639, 121.645 and 121.641 and the European basic fuel scheme are shipped. The package has no aircraft data: each figure of the aircraft is an input |
 | `pkg/acars` | ARINC 620 OOOI reports (out, off, on, in) as a datalink provider forwards them to the airline |
 | `pkg/paxlst` | Advance passenger information: the UN/EDIFACT PAXLST list a border agency receives before departure, to the public WCO/IATA/ICAO guide |
 | `pkg/iatci` | Inter-airline through check-in: the DCQCKI/DCRCKA dialogue by which one carrier's DCS checks a connecting passenger in on another's flight |
@@ -670,7 +671,9 @@ control system (`pkg/dcs`) and an NDC order endpoint (`pkg/ndc`). It is
   `pkg/crew` checks whether a crew member may fly a duty and what the duty
   pays. It does not build pairings or rosters. `pkg/mel` keeps the defects
   that an operator deferred and checks their limits against a leg. It has
-  no equipment list and no maintenance programme.
+  no equipment list and no maintenance programme. `pkg/dispatch` works out
+  the fuel of a flight from the figures that a carrier gives. It chooses no
+  route and has no aircraft data.
 - a revenue accounting system beyond the settlement and proration files.
 - a fare filing. The fares in `pkg/fare` are a synthetic structure, not an
   ATPCO filing.
