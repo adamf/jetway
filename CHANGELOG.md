@@ -61,6 +61,13 @@ global airline traffic -- the widening exercise surface is the test plan.
 - The ticket number in the booking message to the carrier that flies is
   common practice as this project knows it. No public page with the rule
   could be opened: `docs/protocols.md` says what was read.
+- A node counts the ticket control requests that it sent and that have no
+  response yet, by the party: `Gateway.TicketControlAwaited`. A caller that
+  is about to take records away waits for the count, and
+  `Gateway.ForgetTicketControl` gives up on a party that does not answer.
+  wholesky took a day's books away while a carrier was recording such a
+  request. The carrier's gateway logged "could not record a coupon status
+  change", and the document kept the status before.
 - 2 passengers of a name item can have 1 name. Departure control gave
   each element that named the name to the first of them. The second had no
   ticket number, and the first had the number of the second. The first

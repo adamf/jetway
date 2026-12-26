@@ -135,6 +135,10 @@ The gateway uses ticket control as follows:
 - A link that names no carrier is a network. The carrier of a request that
   comes down such a link is the sender of its interchange, and the answer is
   addressed to that carrier.
+- The node counts the requests that it sent and that have no response yet,
+  by the party (`Gateway.TicketControlAwaited`). A deployment that takes
+  records away on a schedule waits for the count first. A party that is
+  recording a request when its record goes cannot record it.
 - A refusal travels in `ERC`. The gateway uppercases the reason to fit UNOA,
   which has no lowercase. If the gateway dropped the reason to make the
   message encode, the partner would not learn why it was refused.
