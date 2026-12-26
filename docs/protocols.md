@@ -789,6 +789,67 @@ message to the airline when an agent accepts, and the acceptance sends
 none. Delta's own element for the customer's acceptance is 1 airline's
 rule. A queue has no agency of its own: a node that serves several
 agencies lists the tasks of a record by the record.
+## Deferred defects (`pkg/mel`)
+
+An aircraft can fly with some items of its equipment inoperative. The
+operator's minimum equipment list (MEL) says which items, for how long and
+with which limits. `pkg/mel` keeps the defects that an operator deferred
+under its list. `mel.Item` is 1 item of that list, and the operator supplies
+it. `mel.Defer` makes a deferral and works out the time at which its repair
+interval ends. `mel.Log` is the deferrals of a fleet. `Log.CanFly` says
+whether an aircraft can fly a leg, and gives each reason when it cannot.
+`Log.DueBy` gives the deferrals that come due by a time.
+
+| What | The rule | Source |
+| --- | --- | --- |
+| The repair categories B, C and D | 3, 10 and 120 consecutive calendar days. The day on which the defect was recorded is not counted: the interval begins at the midnight that ends that day | Policy Letter 25 of the FAA's master minimum equipment list, paragraph 24: "Repair Category B. This category item must be repaired within 3 consecutive calendar-days (72 hours) excluding the day the malfunction was recorded in the aircraft maintenance record/logbook. For example, if it were recorded at 10 a.m. on January 26th, the 3-day interval would begin at midnight the 26th and end at midnight the 29th." Category C has "10 consecutive calendar-days (240 hours)" and ends "at midnight February 5th" in the same example. Category D has "120 consecutive calendar-days (2880 hours)" |
+| The repair category A | The interval is the item's own: calendar days, flight days, flights or flight hours (`mel.Interval`). The day of the record is not counted for days. Flights and hours are counted from the deferral (`Deferral.Flew`) | The same paragraph: "This category item must be repaired within the time interval specified in the "Remarks or Exceptions" column of the aircraft operator's approved MEL. For time intervals specified in "calendar days" or "flight days", the day the malfunction was recorded in the aircraft maintenance record/logbook is excluded. For all other time intervals (i.e., flights, flight legs, cycles, hours, etc.), repair tracking begins at the point when the malfunction is deferred" |
+| After the interval | The aircraft does not leave with the defect open: `Deferral.Over`, and `CanFly` gives the reason | ORO.MLR.105(e)(3) of Regulation (EU) No 965/2012, as the United Kingdom keeps it: the operator shall "only operate the aircraft after expiry of the rectification interval specified in the MEL when: (i) the defect has been rectified; or (ii) the rectification interval has been extended in accordance with (f)" |
+| 1 extension | `Deferral.Extend` extends an interval of category B, C or D once, by the days of the category | ORO.MLR.105(f): "the operator may use a procedure for the one time extension of category B, C and D rectification intervals", and "the extension of the rectification interval is, as a maximum, of the same duration as the rectification interval specified in the MEL". The operator has the approval of its authority for the procedure and tells the authority of each extension. The guidance of the UK Civil Aviation Authority says that a list from an FAA master list has the extension for categories B and C only. The package does not know the operator's approval: the caller decides whether it calls `Extend` |
+| The procedures of an item | `Item.Maintenance` and `Item.Operations` say that the item has a procedure of each kind, which a list marks (M) and (O). The package keeps the 2 marks and does not do the procedures | ORO.MLR.105(i): "the operator shall complete: (1) the operational procedures referenced in the MEL when planning for and/or operating with the listed item inoperative; and (2) the maintenance procedures referenced in the MEL prior to operating with the listed item inoperative" |
+| The record | A `Deferral` names the aircraft, the item, the time at which the defect was recorded and the station | 14 CFR 121.628(a)(4): "Records identifying the inoperable instruments and equipment and the information required by paragraph (a)(3)(ii) of this section must be available to the pilot" |
+
+The limits of an item are data that the operator gives from the remarks and
+the procedures of the item (`mel.Limits`). A limit is checked against what
+the caller says of a leg (`mel.Leg`). The package has 4 limits with a
+number and 1 with names.
+
+| Limit | What it is against | The example in the comments |
+| --- | --- | --- |
+| `MinRVR` | The runway visual range that is forecast at the destination | 550 m for an aircraft that may fly a Category I approach and no lower. Regulation (EU) No 965/2012, Annex I, as it stood on 31 January 2020, defines a Category I approach with "a runway visual range (RVR) not less than 550 m for aeroplanes" |
+| `MaxDiversion` | The time of the route from an adequate airport | 60 minutes for an aircraft that may fly no extended operation. 14 CFR 121.161(a) asks for an approval for a route with a point "Farther than a flying time from an Adequate Airport (at a one-engine-inoperative cruise speed under standard conditions in still air) of 60 minutes for a two-engine airplane" |
+| `MaxFlight` | The time from the take-off to the landing | The operator's own number |
+| `MaxLevel` | The lowest flight level at which the leg can be flown | The operator's own number |
+| `Without` | The things that the leg needs, by the operator's own names | The operator's own names |
+
+The pages were read on 26 December 2026, through tools that give the text
+of a page or a summary of it, and not its source:
+
+- A pilot's reference page that reproduces paragraph 24 of FAA MMEL Policy
+  Letter 25, revision 20 of 17 December 2012: `code7700.com/mel.htm`
+- ORO.MLR.105: `legislation.gov.uk/eur/2012/965/annex/III/division/subpart+mlr`
+- Annex I as it stood on 31 January 2020:
+  `legislation.gov.uk/eur/2012/965/annex/I/2020-01-31`
+- 14 CFR 121.628 and 121.161: `law.cornell.edu/cfr/text/14/121.628` and
+  `law.cornell.edu/cfr/text/14/121.161`
+- The guidance of the UK Civil Aviation Authority on MEL compliance:
+  `caa.co.uk/commercial-industry/aircraft/operations/air-operator-certificates/minimum-equipment-list-compliance/`
+
+These were not read. The FAA publishes Policy Letter 25 as a file, and its
+present revision was not compared with revision 20. The pages of EASA for
+CS-MMEL refused the tools, so the wording of EASA for the categories is
+from the summaries of a search and is not quoted here. No page of a
+regulator says whether the calendar days are days of UTC or of a local
+time: `Defer` counts them in the zone of the time that the caller gives. No
+master list of an aircraft type was read, because each is a file: the
+package has no item of its own, and the items in its tests are made up.
+
+These are not built. The package does not do the maintenance procedure or
+the operational procedure of an item, and it does not print a placard. It
+does not know which 2 items may not be inoperative together. It has no
+configuration deviation list and no list of equipment that is not
+essential. A `Log` keeps its deferrals in memory: `Log.Deferrals` and
+`Log.Load` are for an operator that keeps them in a store of its own.
 
 ## UN/EDIFACT (`pkg/edifact`)
 

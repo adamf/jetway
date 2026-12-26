@@ -5,6 +5,34 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
+## v0.1.NEXT — The deferred defects of a fleet under a minimum equipment list
+- An operator had no place in jetway for a defect that it deferred. `pkg/mel`
+  is the deferred defects of a fleet: `Item` is 1 item of the operator's
+  minimum equipment list, with its number in the ATA numbering, its repair
+  category and the limits that it puts on the aircraft. `Defer` makes the
+  deferral of a defect, and `Log` keeps the deferrals of a fleet.
+- A deferral has the time at which its repair interval ends: 3 consecutive
+  calendar days for category B, 10 for C and 120 for D. The day on which
+  the defect was recorded is not counted, and the days are days of the zone
+  of that time. Category A has the interval of the item's remarks, in
+  calendar days, flight days, flights or flight hours. `Deferral.Extend`
+  extends an interval of category B, C or D once.
+- The limits of an item are data that the operator supplies: the lowest
+  runway visual range in which the aircraft may land, the longest time from
+  an adequate airport, the longest flight, the highest flight level, and
+  the things that the aircraft cannot do by the operator's own names. The
+  package has no equipment list.
+- `Log.CanFly` says whether an aircraft can fly a leg, with a reason for
+  each open deferral that is over its interval when the leg leaves and for
+  each limit that is against what the leg needs. `Log.DueBy` gives the open
+  deferrals that come due by a time, the first first. `Log.Limits` is the
+  limits of an aircraft with its open deferrals together.
+- The dates in the tests are those of the example in the FAA's Policy
+  Letter 25: a defect that is recorded at 10 a.m. on 26 January has a
+  3-day interval that ends at midnight the 29th, and a 10-day interval that
+  ends at midnight the 5th of February. `docs/protocols.md` has each rule
+  with the page that it was read on, and what was not read.
+
 ## v0.1.130 — A schedule change has its status in an agent's booking, and the agent accepts it
 - A distribution system that heard of a cancelled flight put the booking on
   a queue and left the segment as it was. `Gateway.ScheduleStatus` makes a

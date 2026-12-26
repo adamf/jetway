@@ -454,6 +454,7 @@ contribution available.
 | `pkg/atfm` | Air traffic flow management slot messages in ADEXP: the SAM that gives a flight its calculated take-off time, SRM, SLC, FLS, DES and the operator's replies, with the regulation cause and its IATA delay code, to EUROCONTROL's public ATFCM Users Manual |
 | `pkg/tfm` | The advisories of the FAA's Air Traffic Control System Command Center, read and written: a ground delay program, a ground stop and an airspace flow program, proposed, in force or cancelled, with the rate, the scope by centre or by distance and the delays; a required route with its origins, destinations and segments; a miles-in-trail row of the page of current restrictions. The forms are those of the advisories of the FAA's public advisories database |
 | `pkg/crew` | Crew legality and pay: Part 117's flight time and flight duty period limits by report time and segments, the two-hour extension, the cumulative limits over 168 hours, 672 hours and 365 days, and the rest rules, checked against a crew member's history (`History`, with `Record` the exact form); flight attendant duty and rest from 14 CFR 121.467 and their minimum number from 121.391; a labour agreement's pay arithmetic: block, duty rig, trip rig and minimum day credit, pay protection, extension and day-off premiums, per diem |
+| `pkg/mel` | The deferred defects of a fleet under a minimum equipment list: an item of the operator's list with its number in the ATA numbering, its repair category and the limits that it puts on the aircraft; the time at which a repair interval ends, which is 3 calendar days for category B, 10 for C, 120 for D and the item's own for A; whether an aircraft can fly a leg with its open deferrals, with each reason when it cannot; which deferrals come due. The operator supplies the list |
 | `pkg/baggage` | BSM, BPM and BUM bag messages: tags issued, bags loaded, a bag rushed without its passenger; AHL, OHD and FWD tracing files for a bag that did not arrive, one found without its passenger, and the match that forwards it |
 | `pkg/fare` | Fares filed per market and class with rules, routings and taxes. The pricing divides an itinerary into fare components and priceable units (one way, round trip, open jaw, circle trip) and returns the cheapest division whose fares pass their rules: advance purchase, stay and Saturday night, day and time, season, blackouts, combinations, surcharges, and who may sell the fare. It also runs as a lowest-fare search over the classes that can be sold, and prints the fare calculation line |
 | `pkg/mct` | Minimum connecting times to IATA's SSIM chapter 8: the 200-byte transmission file, station standards, exceptions and suppressions, the hierarchy that picks the record for a connection, the codeshare rules and the connection-building filter |
@@ -667,7 +668,9 @@ control system (`pkg/dcs`) and an NDC order endpoint (`pkg/ndc`). It is
 - a passenger-facing booking site or an agent desktop.
 - a flight planning, crew pairing and rostering, or maintenance system.
   `pkg/crew` checks whether a crew member may fly a duty and what the duty
-  pays. It does not build pairings or rosters.
+  pays. It does not build pairings or rosters. `pkg/mel` keeps the defects
+  that an operator deferred and checks their limits against a leg. It has
+  no equipment list and no maintenance programme.
 - a revenue accounting system beyond the settlement and proration files.
 - a fare filing. The fares in `pkg/fare` are a synthetic structure, not an
   ATPCO filing.

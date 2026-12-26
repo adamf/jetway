@@ -21,13 +21,15 @@
 //
 // # Standing
 //
-// The repair categories and their days are those of the regulators. The
-// master minimum equipment list of the FAA and CS-MMEL of EASA give the
-// same intervals: category B is 3 calendar days, category C is 10 and
-// category D is 120, and none counts the day on which the defect was
-// recorded. Category A has no interval of its own: the remarks of the item
-// give it. docs/protocols.md names the pages that were read, and what was
-// not read.
+// The repair categories and their days are those of Policy Letter 25 of
+// the FAA's master minimum equipment list: category B is 3 consecutive
+// calendar days, category C is 10 and category D is 120, and none counts
+// the day on which the defect was recorded. Category A has no interval of
+// its own: the remarks of the item give it. An operator under Regulation
+// (EU) No 965/2012 does not fly an aircraft after the interval unless the
+// defect is repaired or the interval is extended (ORO.MLR.105).
+// docs/protocols.md has the words of each rule with the page that it was
+// read on, and what was not read.
 //
 // The limits of an item are the operator's. The package checks a limit
 // that the operator gave against a need that the caller gave. It does not
@@ -108,8 +110,8 @@ type Limits struct {
 	// is 25,000 feet.
 	MaxLevel int `json:"max_flight_level,omitempty"`
 	// Without is the things that the aircraft cannot do, by the operator's
-	// own names: "contaminated runway", "known icing", "RVSM". A leg that
-	// needs one of them is not flown (Leg.Needs).
+	// own names: "landing on a contaminated runway", "flight in known
+	// icing". A leg that needs one of them is not flown (Leg.Needs).
 	Without []string `json:"without,omitempty"`
 }
 
@@ -204,7 +206,7 @@ func (l Limits) Stops(leg Leg) []Reason {
 	for _, w := range l.Without {
 		for _, n := range leg.Needs {
 			if strings.EqualFold(strings.TrimSpace(w), strings.TrimSpace(n)) && strings.TrimSpace(w) != "" {
-				out = append(out, Reason{Kind: KindWithout, Text: "the leg needs " + n + ", and the aircraft has none"})
+				out = append(out, Reason{Kind: KindWithout, Text: "the aircraft has no " + n + ", which the leg needs"})
 			}
 		}
 	}
