@@ -41,7 +41,46 @@ func New() string { return NewAt(time.Now()) }
 // redrawn, so ids minted in a tight loop stay strictly ordered. Without that,
 // two messages received in the same millisecond can sort in the wrong order,
 // and an audit trail that reorders is worse than no audit trail.
-func NewAt(t time.Time) string {
+func NewAt(t time.Time) string { return encode(newAt(t)) }
+
+// NewBytes returns a new ULID for the current time as its 16 bytes: 6 of
+// the time and 10 that are random. Encode gives its 26 characters. A store
+// that holds millions of ids in memory keeps the bytes.
+func NewBytes() [16]byte { return newAt(time.Now()) }
+
+// Encode returns the 26 characters of the 16 bytes of a ULID.
+func Encode(b [16]byte) string { return encode(b) }
+
+// Parse returns the 16 bytes of a ULID, and Encode of them is s again. 26
+// characters hold 130 bits and a ULID has 128: a text whose first
+// character is more than 7 is not a ULID.
+func Parse(s string) ([16]byte, error) {
+	var b [16]byte
+	if len(s) != Len {
+		return b, ErrInvalid
+	}
+	var acc uint32
+	bits, idx := 0, 0
+	for i := 0; i < Len; i++ {
+		v := strings.IndexByte(encoding, s[i])
+		if v < 0 || (i == 0 && v > 7) {
+			return [16]byte{}, ErrInvalid
+		}
+		// The first character carries 3 bits, and each other 5.
+		acc = acc<<5 | uint32(v)
+		if bits += 5; i == 0 {
+			bits = 3
+		}
+		if bits >= 8 {
+			bits -= 8
+			b[idx] = byte(acc >> bits)
+			idx++
+		}
+	}
+	return b, nil
+}
+
+func newAt(t time.Time) [16]byte {
 	ms := uint64(t.UnixMilli())
 
 	mu.Lock()
@@ -67,7 +106,7 @@ func NewAt(t time.Time) string {
 	b[4] = byte(ms >> 8)
 	b[5] = byte(ms)
 	copy(b[6:], r[:])
-	return encode(b)
+	return b
 }
 
 func incr(b *[10]byte) {

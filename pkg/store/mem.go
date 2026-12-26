@@ -39,7 +39,7 @@ type Mem struct {
 
 	pnrs      map[string]*pnr.PNR // by id
 	byLocator map[string]string   // locator -> id
-	events    map[string][]Event
+	events    map[string][]memEvent
 	// oldest is the records' ids as a heap, least first, for the bound on
 	// records. The id of a record that has gone stays in it until it comes
 	// to the top. oldestWhole says every live record's id is in it.
@@ -82,7 +82,7 @@ func NewMem() *Mem {
 		messages:  map[string]*Message{},
 		pnrs:      map[string]*pnr.PNR{},
 		byLocator: map[string]string{},
-		events:    map[string][]Event{},
+		events:    map[string][]memEvent{},
 		dedup:     map[string]string{},
 
 		byFlight: map[string]map[string]struct{}{},
@@ -587,18 +587,21 @@ func (s *Mem) DividePNR(ctx context.Context, parent *pnr.PNR, expected int64,
 	return nil
 }
 
+// appendEventsLocked keeps the events of a write after those that the
+// record has. The record's slice is as long as its events and no longer:
+// append doubles a slice, and a record with 5 events then held the room
+// of 8.
 func (s *Mem) appendEventsLocked(pnrID string, events []Event) {
-	seq := int64(len(s.events[pnrID]))
-	for i := range events {
-		seq++
-		e := events[i]
-		if e.ID == "" {
-			e.ID = ulid.New()
-		}
-		e.PNRID = pnrID
-		e.Seq = seq
-		s.events[pnrID] = append(s.events[pnrID], e)
+	if len(events) == 0 {
+		return
 	}
+	has := s.events[pnrID]
+	all := make([]memEvent, len(has), len(has)+len(events))
+	copy(all, has)
+	for _, e := range events {
+		all = append(all, packEvent(e))
+	}
+	s.events[pnrID] = all
 }
 
 func (s *Mem) GetPNR(ctx context.Context, locator string) (*pnr.PNR, error) {
@@ -641,7 +644,15 @@ func (s *Mem) ListPNRs(ctx context.Context, limit int) ([]*pnr.PNR, error) {
 func (s *Mem) Events(ctx context.Context, pnrID string) ([]Event, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return append([]Event(nil), s.events[pnrID]...), nil
+	kept := s.events[pnrID]
+	if len(kept) == 0 {
+		return nil, nil
+	}
+	out := make([]Event, len(kept))
+	for i, m := range kept {
+		out[i] = m.event(pnrID, int64(i+1))
+	}
+	return out, nil
 }
 
 func (s *Mem) NextLocatorCounter(ctx context.Context) (uint64, error) {
