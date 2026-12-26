@@ -789,6 +789,7 @@ message to the airline when an agent accepts, and the acceptance sends
 none. Delta's own element for the customer's acceptance is 1 airline's
 rule. A queue has no agency of its own: a node that serves several
 agencies lists the tasks of a record by the record.
+
 ## Deferred defects (`pkg/mel`)
 
 An aircraft can fly with some items of its equipment inoperative. The
