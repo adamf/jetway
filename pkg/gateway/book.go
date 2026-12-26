@@ -107,6 +107,9 @@ type BookingSegment struct {
 	// authoritative either way.
 	DepartTime string `json:"depart_time,omitempty"`
 	ArriveTime string `json:"arrive_time,omitempty"`
+	// LegOf, for AddSegment, is the reference of the segment of the record
+	// that the new segment is the operating leg of (pnr.Segment.LegOf).
+	LegOf int `json:"leg_of,omitempty"`
 }
 
 // BookingSSR is a special service request on a booking.

@@ -47,7 +47,10 @@ func (g *Gateway) AddSegment(ctx context.Context, locator string, s BookingSegme
 			Class: upper(s.Class), Brand: s.Brand, Depart: depart, WireDate: pnr.FormatDate(depart),
 			Board: upper(s.Board), Off: upper(s.Off),
 			DepartTime: s.DepartTime, ArriveTime: s.ArriveTime,
-			Status: "HN", Seats: seats,
+			Status: "HN", Seats: seats, LegOf: s.LegOf,
+		}
+		if sold := segmentByRef(rec, s.LegOf); s.LegOf != 0 && (sold == nil || sold.Type != pnr.SegmentAir) {
+			return nil, fmt.Errorf("gateway: the record has no air segment %d for the new segment to be the operating leg of", s.LegOf)
 		}
 		if seg.Carrier == "" || seg.FlightNum == "" || seg.Board == "" || seg.Off == "" {
 			return nil, errors.New("gateway: a segment needs carrier, flight, board and off points")

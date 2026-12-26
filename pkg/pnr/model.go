@@ -136,6 +136,14 @@ type Segment struct {
 	// WireDate is the DDMMM as received, kept so that outbound messages echo
 	// exactly what the partner sent rather than a re-derived value.
 	WireDate string `json:"wire_date,omitempty"`
+
+	// LegOf is the reference of the segment that this segment is the
+	// operating leg of. A carrier that sells a flight under its own number
+	// and does not fly it holds the passenger's segment under that number,
+	// and asks the carrier that flies for the same flight under that
+	// carrier's number: this segment. A document that covers the first is
+	// advised to the carrier of the second. 0 is none.
+	LegOf int `json:"leg_of,omitempty"`
 }
 
 // Key identifies the segment independently of status and seat count, which is

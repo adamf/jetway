@@ -12,6 +12,7 @@ import (
 	"github.com/adamf/jetway/pkg/fare"
 	"github.com/adamf/jetway/pkg/padis"
 	"github.com/adamf/jetway/pkg/pnr"
+	"github.com/adamf/jetway/pkg/rescode"
 	"github.com/adamf/jetway/pkg/store"
 	"github.com/adamf/jetway/pkg/telemetry"
 	"github.com/adamf/jetway/pkg/typeb"
@@ -138,11 +139,13 @@ func (g *Gateway) IssueTickets(ctx context.Context, locator string, opts IssueOp
 }
 
 // ticketableSegments returns the air segments a coupon can be written against.
+// The operating leg of a segment is not among them: it is the same flight,
+// and the coupon of the segment that was sold covers it.
 func ticketableSegments(rec *pnr.PNR) []*pnr.Segment {
 	var out []*pnr.Segment
 	for i := range rec.Segments {
 		s := &rec.Segments[i]
-		if s.Type != pnr.SegmentAir || s.Status == "XX" {
+		if s.Type != pnr.SegmentAir || s.Status == "XX" || s.LegOf != 0 {
 			continue
 		}
 		out = append(out, s)
@@ -292,7 +295,7 @@ func (g *Gateway) notifyTicketed(ctx context.Context, rec *pnr.PNR, by string) {
 			if g.Own(carrier) {
 				continue // the node's own flight: it holds the ticket already
 			}
-			if err := g.sendTicketControl(ctx, rec, t, carrier, coupons); err != nil {
+			if err := g.sendTicketControl(ctx, rec, t, len(t.Coupons), carrier, coupons); err != nil {
 				// The ticket exists either way. What is lost is the carrier
 				// knowing, so it goes in front of somebody rather than being
 				// swallowed.
@@ -302,6 +305,127 @@ func (g *Gateway) notifyTicketed(ctx context.Context, rec *pnr.PNR, by string) {
 				g.queueTicketDivergence(ctx, rec, carrier, t.Number, err, by)
 			}
 		}
+	}
+	// A segment that the node sells and another carrier flies has an
+	// operating leg, and that carrier is told too.
+	g.adviseLegs(ctx, rec, rec.Tickets, "", by)
+}
+
+// legsOf is the live segments of a record that are the operating leg of a
+// segment: the same flight under the number of the carrier that flies it
+// (pnr.Segment.LegOf).
+func legsOf(rec *pnr.PNR, ref int) []*pnr.Segment {
+	var out []*pnr.Segment
+	for i := range rec.Segments {
+		s := &rec.Segments[i]
+		if ref != 0 && s.LegOf == ref && s.Status != "XX" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// adviseLegs passes the documents of a record on to the carriers that fly
+// the operating leg of a segment that the documents cover.
+//
+// A carrier sells a flight under its own number, and another carrier flies
+// it. The passenger's document covers the segment as it was sold. The
+// carrier that flies holds the passenger under its own flight number, in a
+// record of its own, and that record needs the document: its departure
+// control changes the coupon, and its interline billing bills a flown
+// coupon. Until v0.1.NEXT nothing told that carrier, and the ticket of a
+// codeshare booking was at the carrier that sold it and nowhere else.
+//
+// The advice names the coupon as a coupon for the leg. It goes when the
+// carrier that flies has answered for the leg: before that the carrier may
+// not have the record. only, when it is not empty, is the 1 carrier to
+// tell. The party that advised a document is not told of it. It reports
+// the advices sent.
+func (g *Gateway) adviseLegs(ctx context.Context, rec *pnr.PNR, tickets []pnr.Ticket, only, by string) int {
+	told := 0
+	for _, t := range tickets {
+		if t.Type.IsEMD() {
+			continue
+		}
+		// The document as each carrier that flies reads it: each coupon is
+		// a coupon for the carrier's own leg.
+		var order []string
+		views := map[string]*pnr.Ticket{}
+		for _, c := range t.Coupons {
+			if !c.Status.Usable() {
+				continue
+			}
+			for _, leg := range legsOf(rec, c.SegmentRef) {
+				to := leg.Carrier
+				if strings.EqualFold(to, g.Identity.Designator) || strings.EqualFold(to, t.AdvisedBy) || only != "" && !strings.EqualFold(to, only) {
+					continue
+				}
+				if !rescode.ActionCode(leg.Status).Confirmed() {
+					continue
+				}
+				view := views[to]
+				if view == nil {
+					copied := t
+					copied.Coupons = nil
+					view, views[to] = &copied, &copied
+					order = append(order, to)
+				}
+				view.Coupons = append(view.Coupons, pnr.Coupon{Number: c.Number, SegmentRef: leg.Ref, Status: c.Status})
+			}
+		}
+		for _, carrier := range order {
+			view := views[carrier]
+			coupons := make([]padis.CouponRef, 0, len(view.Coupons))
+			for _, c := range view.Coupons {
+				coupons = append(coupons, padis.CouponRef{Number: c.Number, Status: c.Status, SegmentRef: c.SegmentRef})
+			}
+			if err := g.sendTicketControl(ctx, rec, *view, len(t.Coupons), carrier, coupons); err != nil {
+				g.Log.Error("could not tell the carrier that flies a leg about a ticket",
+					"locator", rec.RecordLocator, "carrier", carrier, "ticket", t.Number.String(), "err", err)
+				g.queueTicketDivergence(ctx, rec, carrier, t.Number, err, by)
+				continue
+			}
+			told++
+		}
+	}
+	return told
+}
+
+// senderOf is the carrier or the system that a message is from: the
+// carrier of the link, or on a network's link the sender that the message
+// names.
+func senderOf(peer *Peer, dec *decoded) string {
+	switch {
+	case peer.Carrier != "":
+		return peer.Carrier
+	case dec.Format == store.FormatEDIFACT:
+		return dec.EdifactSender
+	case dec.TypeB != nil:
+		return dec.TypeB.Origin.Carrier
+	}
+	return ""
+}
+
+// adviseAfter passes documents on after a message was applied to a record.
+// A document that the message brought goes to the carriers that fly a leg.
+// When the message is the answer of a carrier, that carrier is told the
+// documents that the record had before: the carrier has the record from
+// now. An answer is a message that confirms a segment, or the first that
+// brings the carrier's own locator.
+func (g *Gateway) adviseAfter(ctx context.Context, rec *pnr.PNR, hadTickets int, before map[string]string, hadLocator bool, from string) {
+	if hadTickets < len(rec.Tickets) {
+		g.adviseLegs(ctx, rec, rec.Tickets[hadTickets:], "", "advice")
+	}
+	_, hasLocator := rec.LocatorFor(from)
+	answered := hasLocator && !hadLocator
+	for i := range rec.Segments {
+		s := &rec.Segments[i]
+		if rescode.ActionCode(s.Status).Confirmed() && !rescode.ActionCode(before[s.Key()]).Confirmed() {
+			answered = true
+		}
+	}
+	if answered {
+		g.adviseLegs(ctx, rec, rec.Tickets[:hadTickets], from, "advice")
 	}
 }
 
@@ -338,7 +462,9 @@ func segmentByRef(rec *pnr.PNR, ref int) *pnr.Segment {
 	return nil
 }
 
-func (g *Gateway) sendTicketControl(ctx context.Context, rec *pnr.PNR, t pnr.Ticket,
+// sendTicketControl advises a carrier of a document. total is the number
+// of the document's coupons, and coupons those that the carrier flies.
+func (g *Gateway) sendTicketControl(ctx context.Context, rec *pnr.PNR, t pnr.Ticket, total int,
 	carrier string, coupons []padis.CouponRef) error {
 	peer := g.PeerForCarrier(carrier)
 	if peer == nil {
@@ -351,7 +477,7 @@ func (g *Gateway) sendTicketControl(ctx context.Context, rec *pnr.PNR, t pnr.Tic
 		return g.sendTicketAdvice(ctx, peer, rec, t, carrier)
 	}
 	ref := g.nextControlRef()
-	ic, err := padis.BuildTKCREQ(travellerRecord(rec, t), t.Number, len(t.Coupons), coupons, padis.BuildOptions{
+	ic, err := padis.BuildTKCREQ(travellerRecord(rec, t), t.Number, total, coupons, padis.BuildOptions{
 		Sender:     edifact.Party{ID: g.Identity.Designator, Qualifier: "ZZ"},
 		Recipient:  edifact.Party{ID: carrier, Qualifier: "ZZ"},
 		ControlRef: ref, MessageRef: "1",
@@ -417,6 +543,7 @@ func (g *Gateway) applyTicketControl(ctx context.Context, peer *Peer, msg *store
 	// the interchange, as for the answer to a through check-in. Until
 	// v0.1.126 a node behind a switch refused each change, because the
 	// network operates no segment, and addressed its answer to nobody.
+	link := peer
 	peer = sayerOf(peer, dec)
 
 	rec, coupIdx, err := g.findTicket(ctx, tc.Number)
@@ -464,7 +591,7 @@ func (g *Gateway) applyTicketControl(ctx context.Context, peer *Peer, msg *store
 		return nil
 	}
 
-	applied, refusal := g.applyCouponChanges(ctx, rec, coupIdx, peer, tc, msg)
+	applied, refusal := g.applyCouponChanges(ctx, rec, coupIdx, peer, link, tc, msg)
 	msg.Status = store.StatusApplied
 	res.Status = store.StatusApplied
 	if refusal != "" {
@@ -515,10 +642,10 @@ func (g *Gateway) findTicket(ctx context.Context, number pnr.TicketNumber) (*pnr
 // record, as apply does for a booking message. Until v0.1.122 the carrier was
 // told that the change could not be recorded, and its coupon stayed open here.
 func (g *Gateway) applyCouponChanges(ctx context.Context, rec *pnr.PNR, ticketIdx int,
-	peer *Peer, tc *padis.TicketControl, msg *store.Message) ([]padis.CouponRef, string) {
+	peer, link *Peer, tc *padis.TicketControl, msg *store.Message) ([]padis.CouponRef, string) {
 	const maxAttempts = 5
 	for attempt := 1; ; attempt++ {
-		applied, refusal, err := g.changeCoupons(ctx, rec, ticketIdx, peer, tc, msg)
+		applied, refusal, err := g.changeCoupons(ctx, rec, ticketIdx, peer, link, tc, msg)
 		if err == nil {
 			return applied, refusal
 		}
@@ -540,12 +667,20 @@ func (g *Gateway) applyCouponChanges(ctx context.Context, rec *pnr.PNR, ticketId
 
 // changeCoupons is 1 attempt of applyCouponChanges on the record as it was
 // read. Its error is the store's.
+//
+// A document that another party advised to this node is that party's. The
+// carrier that flies the coupon told this node, and this node tells that
+// party: the word of a codeshare coupon goes from the carrier that flies
+// to the carrier that sold, and from there to the system that issued the
+// document. link is the link that the request came down. Until v0.1.NEXT
+// the word stopped at this node.
 func (g *Gateway) changeCoupons(ctx context.Context, rec *pnr.PNR, ticketIdx int,
-	peer *Peer, tc *padis.TicketControl, msg *store.Message) ([]padis.CouponRef, string, error) {
+	peer, link *Peer, tc *padis.TicketControl, msg *store.Message) ([]padis.CouponRef, string, error) {
 	now := g.now()
 	var applied []padis.CouponRef
 	var refusal string
 	var events []store.Event
+	var outcomes []CouponOutcome
 	expected := rec.Version
 	t := &rec.Tickets[ticketIdx]
 
@@ -576,6 +711,7 @@ func (g *Gateway) changeCoupons(ctx context.Context, rec *pnr.PNR, ticketIdx int
 			Detail: fmt.Sprintf("coupon %d of %s: %s -> %s (%s)",
 				c.Number, t.Number, from, want.Status, want.Status.Meaning()),
 		})
+		outcomes = append(outcomes, CouponOutcome{Document: t.Number, Coupon: c.Number, From: from, To: want.Status, Changed: true})
 
 		// Anything stapled to this flight coupon is lifted with it. That is
 		// what associating an EMD-A meant in the first place, and a value
@@ -593,8 +729,29 @@ func (g *Gateway) changeCoupons(ctx context.Context, rec *pnr.PNR, ticketIdx int
 			return applied, refusal, err
 		}
 		g.Bus.Publish(EvPNR, g.pnrView(rec))
+		// The party that advised the document is told, when it is not the
+		// party that says so.
+		if !strings.EqualFold(t.AdvisedBy, peer.Carrier) {
+			g.tellIssuers(ctx, rec, outcomes, CouponOptions{By: peer.Name, Peer: g.issuerVia(link)})
+		}
 	}
 	return applied, refusal, nil
+}
+
+// issuerVia is how the party that advised a document is reached with the
+// word of a coupon that a ticket control request brought. A link that
+// names no carrier is a network: the party is reached down the same link,
+// as the addressee of an EDIFACT interchange. On another link the party
+// has its own link.
+func (g *Gateway) issuerVia(link *Peer) func(party string) *Peer {
+	return func(party string) *Peer {
+		if link != nil && link.Carrier == "" {
+			p := *link
+			p.Carrier, p.Format = party, store.FormatEDIFACT
+			return &p
+		}
+		return g.PeerForCarrier(party)
+	}
 }
 
 // moveCoupon gives a coupon a status when a carrier says so, or says why it
@@ -613,7 +770,7 @@ func (g *Gateway) changeCoupons(ctx context.Context, rec *pnr.PNR, ticketIdx int
 // v0.1.126 a carrier that gave a final coupon the status that it had was
 // refused, and the refusal is a divergence on the carrier's queue.
 func moveCoupon(rec *pnr.PNR, c *pnr.Coupon, want pnr.CouponStatus, carrier string) (changed bool, refusal string) {
-	if seg := segmentByRef(rec, c.SegmentRef); seg != nil && operatorOf(seg) != carrier {
+	if seg := segmentByRef(rec, c.SegmentRef); seg != nil && !flies(rec, seg, carrier) {
 		return false, fmt.Sprintf("%s does not operate the segment coupon %d covers", carrier, c.Number)
 	}
 	if want.Class() == pnr.ClassUnknown {
@@ -628,6 +785,21 @@ func moveCoupon(rec *pnr.PNR, c *pnr.Coupon, want pnr.CouponStatus, carrier stri
 	}
 	c.Status = want
 	return true, ""
+}
+
+// flies reports whether a carrier flies a segment: it operates the
+// segment, or the record holds the operating leg of the segment under the
+// carrier's own number (pnr.Segment.LegOf).
+func flies(rec *pnr.PNR, seg *pnr.Segment, carrier string) bool {
+	if operatorOf(seg) == carrier {
+		return true
+	}
+	for _, leg := range legsOf(rec, seg.Ref) {
+		if leg.Carrier == carrier {
+			return true
+		}
+	}
+	return false
 }
 
 // operatorOf is the carrier that flies a segment.
@@ -710,6 +882,8 @@ func (g *Gateway) acceptTicketAdvice(ctx context.Context, peer *Peer, msg *store
 		}
 		switch err := g.recordAdvice(ctx, peer, msg, tc, rec); {
 		case err == nil:
+			// The carrier that flies a leg of the booking is told too.
+			g.adviseLegs(ctx, rec, rec.Tickets[len(rec.Tickets)-1:], "", peer.Name)
 			return rec, nil
 		case errors.Is(err, store.ErrConflict):
 			lastErr = err

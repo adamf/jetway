@@ -1089,6 +1089,8 @@ func (g *Gateway) apply(ctx context.Context, peer *Peer, msg *store.Message, dec
 		// by what the record happens to say afterwards. Without this, any later
 		// message touching a confirmed record would re-raise the confirmation.
 		before := segmentStatuses(rec)
+		from, hadTickets := senderOf(peer, dec), len(rec.Tickets)
+		_, hadLocator := rec.LocatorFor(from)
 		changes := dec.applyTo(rec, peer, msg.At)
 		rec.UpdatedAt = msg.At
 
@@ -1125,6 +1127,7 @@ func (g *Gateway) apply(ctx context.Context, peer *Peer, msg *store.Message, dec
 			g.releaseCancelled(ctx, rec, before)
 			g.enqueueStatusChanges(ctx, rec, before, msg)
 			g.reCancelAfterLateConfirmation(ctx, peer, rec, changes, msg)
+			g.adviseAfter(ctx, rec, hadTickets, before, hadLocator, from)
 			return g.respond(ctx, peer, msg, dec, rec, res, opts)
 
 		case errors.Is(err, store.ErrConflict), errors.Is(err, store.ErrDuplicate):

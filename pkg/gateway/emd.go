@@ -208,7 +208,7 @@ func (g *Gateway) notifyDocument(ctx context.Context, rec *pnr.PNR, doc pnr.Tick
 		if g.Own(carrier) {
 			continue // the node's own flight: it holds the document already
 		}
-		if err := g.sendTicketControl(ctx, rec, doc, carrier, coupons); err != nil {
+		if err := g.sendTicketControl(ctx, rec, doc, len(doc.Coupons), carrier, coupons); err != nil {
 			g.Log.Error("could not tell a carrier about a document",
 				"locator", rec.RecordLocator, "carrier", carrier,
 				"document", doc.Number.String(), "err", err)

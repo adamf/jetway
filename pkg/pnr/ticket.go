@@ -359,7 +359,9 @@ func (p *PNR) Ticketed() bool {
 	for _, pax := range p.Passengers {
 		for i := range p.Segments {
 			s := &p.Segments[i]
-			if s.Type != SegmentAir || s.Status == "XX" {
+			// The operating leg of a segment is the same flight: the coupon
+			// of the segment that was sold covers it.
+			if s.Type != SegmentAir || s.Status == "XX" || s.LegOf != 0 {
 				continue
 			}
 			covered := false
