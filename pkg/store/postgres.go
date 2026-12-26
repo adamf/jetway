@@ -681,36 +681,45 @@ func (s *Postgres) UpdatePNR(ctx context.Context, p *pnr.PNR, expected int64, ev
 	if err := s.ensurePartitions(ctx, pa); err != nil {
 		return err
 	}
-	return s.tx(ctx, func(tx pgx.Tx) error {
-		// The version predicate is the whole point: if another writer got here
-		// first, this update affects no rows and the caller must re-read.
-		// A changed purge day moves the row to its new partition.
-		tag, err := tx.Exec(ctx, `
+	// The record and its events go in 1 statement. A statement is 1 round
+	// trip to the database and its own transaction: the record and the
+	// events are written together or not at all. Until v0.1.NEXT the write
+	// was a transaction of 4 statements and 1 more for each event, and each
+	// was a round trip.
+	//
+	// The version predicate is the whole point: if another writer got here
+	// first, the update affects no rows, no event is written, and the
+	// caller must re-read. A changed purge day moves the row to its new
+	// partition. The last line reads the table as it was before the
+	// statement: a record that is there and was not updated is a conflict.
+	ev := columnsOf(events, s.now)
+	var updated int64
+	var found bool
+	err = s.pool.QueryRow(ctx, `
+		WITH upd AS (
 			UPDATE pnr SET version=$2, status=$3, updated_at=$4, state=$5, record_locator=$6,
 			               next_deadline=$8, purge_at=$10
-			WHERE id=$1 AND version=$7 AND node=$9`,
-			p.ID, p.Version, p.Status, p.UpdatedAt, state, p.RecordLocator, expected,
-			p.NextDeadline(), s.node, pa)
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() == 0 {
-			var exists bool
-			if err := tx.QueryRow(ctx, `SELECT true FROM pnr WHERE id=$1 AND node=$2`, p.ID, s.node).Scan(&exists); err != nil {
-				if errors.Is(err, pgx.ErrNoRows) {
-					return ErrNotFound
-				}
-				return err
-			}
-			return ErrConflict
-		}
-		var maxSeq int64
-		if err := tx.QueryRow(ctx,
-			`SELECT coalesce(max(seq),0) FROM pnr_event WHERE pnr_id=$1`, p.ID).Scan(&maxSeq); err != nil {
-			return err
-		}
-		return insertEvents(ctx, tx, s.node, p.ID, maxSeq, events, s.now, pa)
-	})
+			WHERE id=$1 AND version=$7 AND node=$9
+			RETURNING id
+		), ins AS (
+			INSERT INTO pnr_event (id, pnr_id, seq, type, detail, payload, message_id, actor, at, node, purge_at)
+			SELECT e.id, upd.id, (SELECT coalesce(max(seq),0) FROM pnr_event WHERE pnr_id=$1) + e.ord,
+			       e.type, e.detail, e.payload::jsonb, e.message_id, e.actor, e.at, $9, $10
+			FROM upd, `+eventRows(11)+`
+		)
+		SELECT (SELECT count(*) FROM upd), EXISTS (SELECT 1 FROM pnr WHERE id=$1 AND node=$9)`,
+		p.ID, p.Version, p.Status, p.UpdatedAt, state, p.RecordLocator, expected,
+		p.NextDeadline(), s.node, pa,
+		ev.ids, ev.types, ev.details, ev.payloads, ev.messages, ev.actors, ev.at).Scan(&updated, &found)
+	switch {
+	case err != nil:
+		return err
+	case updated == 1:
+		return nil
+	case found:
+		return ErrConflict
+	}
+	return ErrNotFound
 }
 
 func (s *Postgres) DividePNR(ctx context.Context, parent *pnr.PNR, expected int64,
@@ -785,26 +794,66 @@ func (s *Postgres) DividePNR(ctx context.Context, parent *pnr.PNR, expected int6
 	})
 }
 
-func insertEvents(ctx context.Context, tx pgx.Tx, node, pnrID string, startSeq int64, events []Event, now func() time.Time, purgeAt time.Time) error {
-	for i := range events {
-		e := events[i]
+// eventColumns is the events of 1 write as 1 array for each column, so
+// that 1 statement writes them all. A text that is empty is NULL in the
+// table.
+type eventColumns struct {
+	ids, types                          []string
+	details, payloads, messages, actors []*string
+	at                                  []time.Time
+}
+
+// columnsOf gives each event its id and its time where it has none, as
+// the store does for an event, and does not change the caller's events.
+func columnsOf(events []Event, now func() time.Time) eventColumns {
+	c := eventColumns{ids: []string{}, types: []string{}, details: []*string{}, payloads: []*string{}, messages: []*string{}, actors: []*string{}, at: []time.Time{}}
+	opt := func(s string) *string {
+		if s == "" {
+			return nil
+		}
+		return &s
+	}
+	for _, e := range events {
 		if e.ID == "" {
 			e.ID = ulid.New()
 		}
 		if e.At.IsZero() {
 			e.At = now()
 		}
-		startSeq++
-		_, err := tx.Exec(ctx, `
-			INSERT INTO pnr_event (id, pnr_id, seq, type, detail, payload, message_id, actor, at, node, purge_at)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-			e.ID, pnrID, startSeq, e.Type, nullIfEmpty(e.Detail), jsonOrNil(e.Payload),
-			nullIfEmpty(e.MessageID), nullIfEmpty(e.Actor), e.At, node, purgeAt)
-		if err != nil {
-			return err
-		}
+		c.ids = append(c.ids, e.ID)
+		c.types = append(c.types, e.Type)
+		c.details = append(c.details, opt(e.Detail))
+		c.payloads = append(c.payloads, opt(string(e.Payload)))
+		c.messages = append(c.messages, opt(e.MessageID))
+		c.actors = append(c.actors, opt(e.Actor))
+		c.at = append(c.at, e.At)
 	}
-	return nil
+	return c
+}
+
+// eventRows is the FROM item that turns the 7 arrays of eventColumns, the
+// parameters from number first, into 1 row for each event. ord is the
+// place of the event in the write, from 1.
+func eventRows(first int) string {
+	return fmt.Sprintf(`unnest($%d::text[], $%d::text[], $%d::text[], $%d::text[], $%d::text[], $%d::text[], $%d::timestamptz[])
+			     WITH ORDINALITY AS e(id, type, detail, payload, message_id, actor, at, ord)`,
+		first, first+1, first+2, first+3, first+4, first+5, first+6)
+}
+
+// insertEvents writes the events of a record in 1 statement, with the
+// sequence numbers that follow startSeq.
+func insertEvents(ctx context.Context, tx pgx.Tx, node, pnrID string, startSeq int64, events []Event, now func() time.Time, purgeAt time.Time) error {
+	if len(events) == 0 {
+		return nil
+	}
+	ev := columnsOf(events, now)
+	_, err := tx.Exec(ctx, `
+		INSERT INTO pnr_event (id, pnr_id, seq, type, detail, payload, message_id, actor, at, node, purge_at)
+		SELECT e.id, $1::text, $2::bigint + e.ord, e.type, e.detail, e.payload::jsonb, e.message_id, e.actor, e.at, $3::text, $4::timestamptz
+		FROM `+eventRows(5),
+		pnrID, startSeq, node, purgeAt,
+		ev.ids, ev.types, ev.details, ev.payloads, ev.messages, ev.actors, ev.at)
+	return err
 }
 
 // scanPNRRow decodes one (state, version) row into a record.
@@ -935,13 +984,6 @@ func nullIfEmpty(s string) any {
 		return nil
 	}
 	return s
-}
-
-func jsonOrNil(b json.RawMessage) any {
-	if len(b) == 0 {
-		return nil
-	}
-	return []byte(b)
 }
 
 func nonNilDiags(d []Diagnostic) []Diagnostic {
