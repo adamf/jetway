@@ -14,8 +14,9 @@ import (
 // to a book in memory. A carrier whose departure control writes each step
 // of a coupon leaves 3 events for each passenger of a flight, and a day of
 // 2 million passengers has 6 million of them. Until v0.1.NEXT the store
-// kept the Event itself in a slice that append had grown: 336 bytes for
-// an event of a coupon, measured on a day of 190,000 passengers.
+// kept the Event itself in a slice that append had grown. A heap profile
+// of a day of 190,000 passengers had 342 bytes for an event of a coupon:
+// 210 in the slice, 97 of the text of its detail and 36 of its id.
 //
 // Nothing that an audit reads is left out. The record's key and the
 // event's place in the record's slice give PNRID and Seq. The id is the 16

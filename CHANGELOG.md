@@ -68,6 +68,29 @@ global airline traffic -- the widening exercise surface is the test plan.
   wholesky took a day's books away while a carrier was recording such a
   request. The carrier's gateway logged "could not record a coupon status
   change", and the document kept the status before.
+- The memory store keeps an event in 96 bytes and the text of its detail.
+  It kept the `Event` itself, in a slice that `append` had grown. wholesky
+  took a heap profile of a day of 4 carriers whose departure control
+  writes each step of a coupon: an event of a coupon was 342 bytes, 210 in
+  the slice, 97 of its detail and 36 of the 26 characters of its id. The
+  store now keeps the id as its 16 bytes, and does not keep the record's
+  key and the sequence number with each event. A payload, the id of a
+  message and an id that is no ULID are in a second part that most events
+  do not have. The slice of a record is as long as its events. `Events`
+  gives each field as before. The timetable of that day added 126 MB of
+  events and adds 74 MB. `ulid.NewBytes`, `ulid.Encode` and `ulid.Parse`
+  are the 16 bytes of a ULID.
+- A record and its events are written to Postgres in 1 statement.
+  `UpdatePNR` was a transaction of 4 statements and 1 more for each event,
+  and each was a round trip. wholesky flew a day of 1 carrier with its
+  books in Postgres 14: the 99,425 writes of its coupons, with the read of
+  each record, were 596,466 statements and are 198,851. The events of a
+  new record and of a divided record are 1 statement, whatever their
+  number. On 1 machine the gain in time is small: the database's own work
+  to write the record again is 0.5 ms. A record that another writer takes
+  away while the statement waits for its row is a conflict, where it was
+  not found. The caller reads the record again, and that read does not
+  find it.
 - 2 passengers of a name item can have 1 name. Departure control gave
   each element that named the name to the first of them. The second had no
   ticket number, and the first had the number of the second. The first
