@@ -36,6 +36,14 @@ global airline traffic -- the widening exercise surface is the test plan.
   fails to occupy reserved space. Delta's page for agents on its no-show
   policy gives the status of the unused coupons. `docs/protocols.md` has
   both.
+- 2 passengers of a name item can have 1 name. Departure control gave
+  each element that named the name to the first of them. The second had no
+  ticket number, and the first had the number of the second. The first
+  element of a kind that names a name is now the first passenger's, the
+  second is the second's, and an element past the last of them is the last
+  one's. It holds for a ticket number, a service request and a frequent
+  flyer number, in a name list and in a changed item. wholesky counted 447
+  of 190,583 passengers on board with no ticket number at the airport.
 ## v0.1.128 — The advisories of the FAA's command centre are read and written
 - jetway had the slot messages of the European Network Manager (`pkg/atfm`)
   and nothing of the United States. The Air Traffic Control System Command

@@ -987,6 +987,9 @@ type itemElements struct {
 	surname  string
 	givens   []string
 	hasNamed bool
+	// named counts the elements of each kind that have named each name,
+	// by the kind and the name.
+	named map[string]int
 }
 
 func (e *itemElements) forPassenger(i int) ([]SSR, string) {
@@ -1002,8 +1005,15 @@ func (e *itemElements) forPassenger(i int) ([]SSR, string) {
 }
 
 // whose reports which passenger of the item an element's text names, by
-// its last token, or -1 when it names none.
-func (e *itemElements) whose(text string) (int, string) {
+// its last token, or -1 when it names none. kind is the element's code.
+//
+// 2 passengers of an item can have 1 name, and the name does not say which
+// of them an element is for. The first element of a kind that names the
+// name is then the first of them, the second is the second, and an element
+// past the last of them is the last one's. Until v0.1.NEXT each such
+// element was the first passenger's: the second of 2 passengers with 1
+// name had no ticket number, and the first had the number of the second.
+func (e *itemElements) whose(kind, text string) (int, string) {
 	fields := strings.Fields(text)
 	if len(fields) == 0 {
 		return -1, text
@@ -1013,16 +1023,27 @@ func (e *itemElements) whose(text string) (int, string) {
 	if !ok || !strings.EqualFold(sur, e.surname) {
 		return -1, text
 	}
+	key := kind + "/" + strings.ToUpper(given)
+	who, before := -1, e.named[key]
 	for i, g := range e.givens {
-		if strings.EqualFold(g, given) {
-			return i, strings.Join(fields[:len(fields)-1], " ")
+		if !strings.EqualFold(g, given) {
+			continue
 		}
+		who = i
+		if before == 0 {
+			break
+		}
+		before--
 	}
-	return -1, text
+	if who < 0 {
+		return -1, text
+	}
+	e.named[key]++
+	return who, strings.Join(fields[:len(fields)-1], " ")
 }
 
 func parseElements(elements []string, surname string, givens []string) *itemElements {
-	e := &itemElements{surname: surname, givens: givens, own: make([][]SSR, len(givens)), tickets: make([]string, len(givens))}
+	e := &itemElements{surname: surname, givens: givens, own: make([][]SSR, len(givens)), tickets: make([]string, len(givens)), named: map[string]int{}}
 	for _, el := range elements {
 		switch {
 		case strings.HasPrefix(el, ".L/"):
@@ -1031,7 +1052,7 @@ func parseElements(elements []string, surname string, givens []string) *itemElem
 			// hyphen. The frequent traveller element is read as FQTV.
 			code, carrier, number, name, _ := pnl.ReadFrequentFlyer(el)
 			ssr := SSR{Code: code, Text: carrier + " " + number}
-			if who, _ := e.whose(name); who >= 0 {
+			if who, _ := e.whose(code, name); who >= 0 {
 				e.own[who] = append(e.own[who], ssr)
 				e.hasNamed = true
 			} else {
@@ -1043,7 +1064,7 @@ func parseElements(elements []string, surname string, givens []string) *itemElem
 				continue
 			}
 			code := fields[0]
-			who, text := e.whose(strings.Join(fields[1:], " "))
+			who, text := e.whose(code, strings.Join(fields[1:], " "))
 			if code == "TKNE" {
 				tf := strings.Fields(text)
 				num := ""
