@@ -5,6 +5,37 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
+## v0.1.NEXT — A passenger who does not come loses the later flights of the booking
+- A record stayed as it was when a flight left without its passenger: each
+  coupon was open, and the passenger held the seats of the later flights.
+  `Gateway.NoShow` is the process of a carrier's reservation system for 1
+  record and 1 flight, after the carrier's departure control says who did
+  not come.
+- The coupon of the flight is suspended (`S`) for each passenger who did
+  not come. With `NoShowOptions.Refund` it is refunded (`R`) and the
+  document is dated as `Refund` dates it: the caller says that the fare has
+  a refund, because a record does not keep the rule of its fare.
+- When no passenger of the record came, each later segment of the record
+  is cancelled, and the coupons of the named documents for those segments
+  get the same status. A seat of the node's own carrier goes back to its
+  inventory. A carrier that flies a later segment is sent the
+  cancellation, as `Cancel` sends it, and a carrier that cannot be told is
+  a divergence on the queue. `NoShowOptions.Keep` leaves the later
+  segments, and `NoShowOptions.Departed` leaves a segment whose flight has
+  left.
+- A record whose party came in part is not divided: its later segments
+  stand for the whole party. A document that another party issued is not
+  changed. A final coupon is not suspended, and a refund takes an open
+  coupon and no other.
+- The record is written once, with 1 event for the passengers and 1 for
+  each cancelled segment. The write is made again on the newer record when
+  another writer changed the record first.
+- The rule is from 2 pages. The Canadian Transportation Agency quotes a
+  carrier's tariff in its Decision No. 136-C-A-2021: a carrier cancels the
+  other reservations for continuing or return space of a passenger who
+  fails to occupy reserved space. Delta's page for agents on its no-show
+  policy gives the status of the unused coupons. `docs/protocols.md` has
+  both.
 ## v0.1.128 — The advisories of the FAA's command centre are read and written
 - jetway had the slot messages of the European Network Manager (`pkg/atfm`)
   and nothing of the United States. The Air Traffic Control System Command

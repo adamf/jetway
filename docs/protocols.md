@@ -173,7 +173,7 @@ the carrier or the system that issued it, when that is another party.
 | Check-in accepts the passenger | `C` checked in | `A` airport control | Travelport's table of statuses gives the 2 meanings. The help text that the blog reproduces has a ticket that BA validated with a coupon under AF's airport control. That the issuer hears `A` at check-in, and not `C`, is common practice as this project knows it |
 | The passenger boards | `L` lifted | `A` | Travelport's table: the passenger has boarded |
 | The flight leaves | `F` flown | `F` | Travelport's table: the journey is completed. That the door sets it is common practice as this project knows it |
-| The passenger does not come | `O` | `O` | Delta's agency page on its no-show policy: a later process of the carrier suspends the coupon, and until then it is open |
+| The passenger does not come | `O`, and then `S` suspended or `R` refunded by `Gateway.NoShow` | `O` | Delta's agency page on its no-show policy: a later process of the carrier suspends the coupon, and until then it is open |
 | The passenger is offloaded or denied boarding after check-in | `O` | `O` | Travelport's page on British Airways, and Delta's agency page on a checked-in coupon: the coupon goes from checked in to open. Denied boarding as an offload is common practice as this project knows it |
 | The flight is cancelled after check-in | `O` | `O` | Common practice as this project knows it: departure control takes each passenger off |
 | The flight is put back | `O`, and check-in begins again | `O` | It follows from the rows above |
@@ -202,12 +202,43 @@ Each page was read through a tool that gives a summary of the page, and
 not as its source.
 
 IATA Resolution 722 and its attachments were not read: they are paid. The
-gateway does not set 3 statuses that a carrier can use here. `S` (suspended)
-is what Delta's page gives for the coupon of a no-show after the carrier's
-own process. `I` (irregular operations) is in Travelport's table for a
-carrier that keeps control of a coupon past the usual 48 hours. `G` is a
-coupon that was exchanged against a flight interruption manifest. A caller
-can set each of them with `ChangeCoupons`.
+gateway does not set 2 statuses that a carrier can use here. `I` (irregular
+operations) is in Travelport's table for a carrier that keeps control of a
+coupon past the usual 48 hours. `G` is a coupon that was exchanged against a
+flight interruption manifest. A caller can set each of them with
+`ChangeCoupons`.
+
+### A passenger who does not come (`pkg/gateway`)
+
+Departure control gives back the coupon of a passenger who does not fly, and
+the coupon is open. The carrier's reservation system then does what the
+carrier's tariff says. `Gateway.NoShow` is that process for 1 record and 1
+flight. The caller names the passengers who did not come by their ticket
+numbers, as departure control has them, and counts them.
+
+| What | The rule | Source |
+| --- | --- | --- |
+| The later flights of the booking | When no passenger of the record came, each later segment is cancelled. A seat of the node's own carrier goes back to its inventory, and a carrier that flies a later segment is sent the cancellation | The tariff rule that the Canadian Transportation Agency quotes in Decision No. 136-C-A-2021: "If a passenger fails to occupy space which has been reserved for him/her, the carrier will cancel all other reservations held by such passenger for continuing or return space." |
+| The coupons that the passenger did not use | `S` suspended: the coupon of the flight that left, and the coupons of the cancelled segments | Delta's page for agents on its no-show policy: the unused coupons get the status SUSP, and a coupon at that status has no further value |
+| A fare that has a refund | `R` refunded, when the caller says so with `NoShowOptions.Refund` | The same decision: the Agency found that the carrier cancelled the later flights properly, and that it owed the refund of the unused part under the refund rule of its tariff. Delta's page says that Delta keeps the value of a refundable ticket too, for tickets issued from 8 October 2025: the rule is the carrier's |
+| A carrier that keeps the later flights | `NoShowOptions.Keep` leaves the later segments | The carrier's own choice. No page was read for a carrier that keeps them |
+
+The pages were read on 25 December 2026, through a tool that gives a
+summary of the page and not its source:
+
+- Canadian Transportation Agency, Decision No. 136-C-A-2021:
+  `portail-portal.otc-cta.gc.ca/en/decisions-determinations/136-c-a-2021`
+- Delta Professional, "No Show Policy", updated 18 December 2025:
+  `pro.delta.com/content/agency/us/en/policy-library/reservations-and-ticketing/no-show-policy.html`
+
+These are not built, and no page was read for them. A record whose party
+came in part is not divided: its later segments stand for the whole party.
+The system that holds a booking is not told that a carrier cancelled a
+segment of it: the gateway has no message from a carrier to the holder of a
+booking for that. A document that another party issued is not changed, and
+that party is not told that its passenger did not come. A suspended coupon is
+an interim status in IATA's list, and this gateway has no function that opens
+it again.
 
 A document that another party issued is on the record as that party advised
 it, and `pnr.Ticket.AdvisedBy` names the party. The gateway tells that party
