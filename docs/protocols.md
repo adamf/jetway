@@ -208,6 +208,45 @@ coupon past the usual 48 hours. `G` is a coupon that was exchanged against a
 flight interruption manifest. A caller can set each of them with
 `ChangeCoupons`.
 
+### A flight that another carrier sells (`pkg/gateway`)
+
+A carrier can sell a flight under its own number that another carrier
+flies. The carrier that sells holds the passenger's booking under its own
+flight number. The carrier that flies holds the same passenger under its own
+flight number, in a record of its own with its own locator. A blog at
+`phptravels.com/blog/codeshare-flights` says so: the 2 records are
+separate, and each has its own locator. It was read on 25 December 2026,
+through a tool that gives a summary of the page.
+
+In this gateway the carrier that sells keeps the 2 in 1 record.
+`pnr.Segment.LegOf` marks a segment as the operating leg of another: the
+same flight, under the number of the carrier that flies it. `AddSegment`
+makes the leg and asks that carrier for it.
+
+- A document that covers the segment as it was sold is passed on to the
+  carrier of the leg, as a coupon for the leg. On an EDIFACT link it is a
+  ticket control request. On a teletype link it is an SSR TKNE that names
+  that carrier's own flight. The carrier then has the document in its
+  record, with the carrier that sold as the party that advised it.
+- The advice goes when the carrier that flies has the record: when it has
+  confirmed the leg. A document that comes before that is passed on when the
+  carrier answers.
+- The carrier of the leg may change the coupon of the segment that was
+  sold. Its departure control tells the carrier that sold, as for any
+  document that another party advised.
+- A node that is told what became of a coupon of a document that a third
+  party advised tells that party. The word goes from the carrier that flies
+  to the carrier that sold, and from there to the system that issued the
+  document.
+
+That a carrier that sells a flight tells the carrier that flies it the
+ticket number, with an SSR TKNE in a booking message, is common practice as
+this project knows it. No public page with that rule could be opened. A page
+of Cathay Pacific for agents on its SSR TKNE policy was found in a search,
+and the tool could not open it. The message in which the operating carrier's
+word goes on to the issuer is this gateway's own choice: the ticket control
+request that it uses between any 2 parties.
+
 ### A passenger who does not come (`pkg/gateway`)
 
 Departure control gives back the coupon of a passenger who does not fly, and

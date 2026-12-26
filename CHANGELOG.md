@@ -36,6 +36,31 @@ global airline traffic -- the widening exercise surface is the test plan.
   fails to occupy reserved space. Delta's page for agents on its no-show
   policy gives the status of the unused coupons. `docs/protocols.md` has
   both.
+- A carrier that sells a flight under its own number and does not fly it
+  holds the passenger's segment under that number. It asks the carrier that
+  flies for the same flight under that carrier's number, and that carrier
+  has a record of its own. A ticket for the booking was at the carrier that
+  sold it and nowhere else: the carrier that flew the passenger had no
+  ticket, changed no coupon and billed nothing. `pnr.Segment.LegOf` now
+  says that a segment is the operating leg of another, and
+  `BookingSegment.LegOf` gives it to `AddSegment`.
+- A document that covers a segment is passed on to the carrier of its
+  operating leg, as a coupon for the leg: a ticket control request on an
+  EDIFACT link, and an SSR TKNE with that carrier's own flight number on a
+  teletype link. It goes when the node issues the document, when another
+  party advises the node of it, and when the carrier that flies answers
+  for a leg that the record had documents for. The party that advised a
+  document is not told of it. A leg has no coupon of its own: the coupon of
+  the segment that was sold covers it.
+- The carrier of an operating leg may change the coupon of the segment
+  that was sold. A ticket control request that changes a coupon of a
+  document that another party advised is passed on to that party. The word
+  of a codeshare coupon then goes from the carrier that flies to the
+  carrier that sold, and from there to the system that issued the document.
+  A request that came down a network's link goes on down that link.
+- The ticket number in the booking message to the carrier that flies is
+  common practice as this project knows it. No public page with the rule
+  could be opened: `docs/protocols.md` says what was read.
 - 2 passengers of a name item can have 1 name. Departure control gave
   each element that named the name to the first of them. The second had no
   ticket number, and the first had the number of the second. The first
