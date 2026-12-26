@@ -252,6 +252,10 @@ type Gateway struct {
 
 	locators *pnr.LocatorAllocator
 
+	// awaited counts the ticket control requests that have no response
+	// yet (awaited.go).
+	awaited awaited
+
 	// Relay makes the gateway forward messages addressed to peers other than
 	// itself. It is off by default and should stay off unless the deployment is
 	// meant to be a switch: a node that relays on behalf of anyone who can

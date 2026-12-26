@@ -490,8 +490,11 @@ func (g *Gateway) sendTicketControl(ctx context.Context, rec *pnr.PNR, t pnr.Tic
 	if err != nil {
 		return err
 	}
-	_, err = g.SendKeyed(ctx, peer, raw, padis.MsgTKCREQ, rec.ID, "", "unb:"+ref)
-	return err
+	if _, err = g.SendKeyed(ctx, peer, raw, padis.MsgTKCREQ, rec.ID, "", "unb:"+ref); err != nil {
+		return err
+	}
+	g.awaited.sent(carrier)
+	return nil
 }
 
 // travellerRecord is the record as an advice of 1 document carries it: with
@@ -545,6 +548,10 @@ func (g *Gateway) applyTicketControl(ctx context.Context, peer *Peer, msg *store
 	// network operates no segment, and addressed its answer to nobody.
 	link := peer
 	peer = sayerOf(peer, dec)
+	if tc.Response {
+		// The party has answered a request of this node.
+		g.awaited.answered(peer.Carrier)
+	}
 
 	rec, coupIdx, err := g.findTicket(ctx, tc.Number)
 	if err != nil {

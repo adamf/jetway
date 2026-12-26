@@ -343,8 +343,11 @@ func (g *Gateway) sendCouponStatus(ctx context.Context, rec *pnr.PNR, t *pnr.Tic
 	if err != nil {
 		return err
 	}
-	_, err = g.SendKeyed(ctx, peer, raw, padis.MsgTKCREQ, rec.ID, "", "unb:"+ref)
-	return err
+	if _, err = g.SendKeyed(ctx, peer, raw, padis.MsgTKCREQ, rec.ID, "", "unb:"+ref); err != nil {
+		return err
+	}
+	g.awaited.sent(t.AdvisedBy)
+	return nil
 }
 
 func (g *Gateway) queueCouponDivergence(ctx context.Context, rec *pnr.PNR, t *pnr.Ticket, c padis.CouponRef, cause error, by string) {
