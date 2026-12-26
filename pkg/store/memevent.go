@@ -13,7 +13,7 @@ import (
 // The form is small because the events are most of what a busy day adds
 // to a book in memory. A carrier whose departure control writes each step
 // of a coupon leaves 3 events for each passenger of a flight, and a day of
-// 2 million passengers has 6 million of them. Until v0.1.NEXT the store
+// 2 million passengers has 6 million of them. Until v0.1.129 the store
 // kept the Event itself in a slice that append had grown. A heap profile
 // of a day of 190,000 passengers had 342 bytes for an event of a coupon:
 // 210 in the slice, 97 of the text of its detail and 36 of its id.

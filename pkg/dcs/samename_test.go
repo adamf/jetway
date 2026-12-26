@@ -44,7 +44,7 @@ func tkne(serial, name string) string {
 // 2 passengers of a booking have 1 name, and each has a ticket. The name
 // list gives each ticket with the name of its passenger, and the 2 lines
 // name the same name. The first is the first passenger's and the second is
-// the second's. Until v0.1.NEXT both were the first passenger's: that
+// the second's. Until v0.1.129 both were the first passenger's: that
 // passenger had the second number, and the second passenger had none.
 //
 // It holds for 3 passengers of 1 name, and for 2 of 1 name beside a third

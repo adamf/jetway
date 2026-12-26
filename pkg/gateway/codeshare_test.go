@@ -87,7 +87,7 @@ func last(sent *sentTo, link string) string {
 // BA tells AA of each document, in a teletype message for 1 traveller: an
 // SSR TKNE that names AA's own flight, AA0100, and the document with its
 // coupon. That is 2 messages to AA. 1J has its 2 answers and no advice
-// back. Until v0.1.NEXT AA was sent nothing, and flew 2 passengers whose
+// back. Until v0.1.129 AA was sent nothing, and flew 2 passengers whose
 // tickets it did not have.
 //
 // IB is on an EDIFACT link, and flies the flight in a second booking: it

@@ -15,7 +15,7 @@ import (
 // A passenger who does not come.
 //
 // A flight leaves, and a booked passenger did not check in or did not
-// board. Until v0.1.NEXT the record stayed as it was: each coupon was open,
+// board. Until v0.1.129 the record stayed as it was: each coupon was open,
 // and the passenger held the seats of the later flights of the booking.
 //
 // A carrier's tariff says what the carrier does. The tariff rule that the

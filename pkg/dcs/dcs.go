@@ -1010,7 +1010,7 @@ func (e *itemElements) forPassenger(i int) ([]SSR, string) {
 // 2 passengers of an item can have 1 name, and the name does not say which
 // of them an element is for. The first element of a kind that names the
 // name is then the first of them, the second is the second, and an element
-// past the last of them is the last one's. Until v0.1.NEXT each such
+// past the last of them is the last one's. Until v0.1.129 each such
 // element was the first passenger's: the second of 2 passengers with 1
 // name had no ticket number, and the first had the number of the second.
 func (e *itemElements) whose(kind, text string) (int, string) {

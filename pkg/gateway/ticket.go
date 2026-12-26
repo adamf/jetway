@@ -333,7 +333,7 @@ func legsOf(rec *pnr.PNR, ref int) []*pnr.Segment {
 // carrier that flies holds the passenger under its own flight number, in a
 // record of its own, and that record needs the document: its departure
 // control changes the coupon, and its interline billing bills a flown
-// coupon. Until v0.1.NEXT nothing told that carrier, and the ticket of a
+// coupon. Until v0.1.129 nothing told that carrier, and the ticket of a
 // codeshare booking was at the carrier that sold it and nowhere else.
 //
 // The advice names the coupon as a coupon for the leg. It goes when the
@@ -679,7 +679,7 @@ func (g *Gateway) applyCouponChanges(ctx context.Context, rec *pnr.PNR, ticketId
 // carrier that flies the coupon told this node, and this node tells that
 // party: the word of a codeshare coupon goes from the carrier that flies
 // to the carrier that sold, and from there to the system that issued the
-// document. link is the link that the request came down. Until v0.1.NEXT
+// document. link is the link that the request came down. Until v0.1.129
 // the word stopped at this node.
 func (g *Gateway) changeCoupons(ctx context.Context, rec *pnr.PNR, ticketIdx int,
 	peer, link *Peer, tc *padis.TicketControl, msg *store.Message) ([]padis.CouponRef, string, error) {

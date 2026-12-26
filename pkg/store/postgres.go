@@ -683,7 +683,7 @@ func (s *Postgres) UpdatePNR(ctx context.Context, p *pnr.PNR, expected int64, ev
 	}
 	// The record and its events go in 1 statement. A statement is 1 round
 	// trip to the database and its own transaction: the record and the
-	// events are written together or not at all. Until v0.1.NEXT the write
+	// events are written together or not at all. Until v0.1.129 the write
 	// was a transaction of 4 statements and 1 more for each event, and each
 	// was a round trip.
 	//
