@@ -26,12 +26,24 @@
 // off-block time, 15 the speed, level and route, 16 the destination with
 // total estimated elapsed time and alternates, 17 the arrival aerodrome and
 // time, 18 other information as keyword/value pairs or a bare 0.
+//
+// Item 19 is the supplementary information: the total fuel endurance (E/),
+// the persons on board (P/) and the emergency and survival equipment.
+// EUROCONTROL's IFPS Users Manual (items 105 and 106) says that it is filed
+// after the elements of item 18, that the flight plan which goes on to the
+// units does not carry it, and that it is sent as an SPL when a unit asks.
+// The manual shows the elements after those of item 18 and does not show
+// what divides the 2 items in a filed plan. This package writes item 19 as
+// a field of its own, with a hyphen, as each other field is written. It
+// reads that form, and it reads an endurance that follows the last element
+// of item 18 with a space.
 package ats
 
 import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // Type is the message type in field 3.
@@ -44,6 +56,7 @@ const (
 	TypeDLA Type = "DLA" // delay
 	TypeCNL Type = "CNL" // cancellation
 	TypeCHG Type = "CHG" // modification
+	TypeSPL Type = "SPL" // supplementary flight plan
 )
 
 // Message is one ATS message. Fields the type does not use are empty.
@@ -77,6 +90,10 @@ type Message struct {
 	ArrivalTime string
 	// Other is field 18: keyword/value pairs in order. Nil renders as 0.
 	Other []Item
+	// Supplementary is item 19 on an FPL or an SPL: indicator/value pairs
+	// in order. E is the total fuel endurance as HHMM, and P the persons on
+	// board.
+	Supplementary []Item
 	// Amendments is field 22 on a CHG: field number and new content.
 	Amendments []Item
 	// Unparsed keeps fields this package could not place, verbatim.
@@ -99,6 +116,23 @@ func (m *Message) OtherValue(key string) string {
 	return ""
 }
 
+// SupplementaryValue returns the value of an item 19 indicator, or "".
+func (m *Message) SupplementaryValue(key string) string {
+	for _, it := range m.Supplementary {
+		if it.Key == key {
+			return it.Value
+		}
+	}
+	return ""
+}
+
+// Endurance is the item 19 element for a total fuel endurance: E/ and the
+// hours and minutes as HHMM.
+func Endurance(d time.Duration) Item {
+	min := int(d / time.Minute)
+	return Item{Key: "E", Value: fmt.Sprintf("%02d%02d", min/60, min%60)}
+}
+
 // Looks reports whether text is an ATS message: an open parenthesis and a
 // known type.
 func Looks(text string) bool {
@@ -107,7 +141,7 @@ func Looks(text string) bool {
 		return false
 	}
 	switch Type(t[1:4]) {
-	case TypeFPL, TypeDEP, TypeARR, TypeDLA, TypeCNL, TypeCHG:
+	case TypeFPL, TypeDEP, TypeARR, TypeDLA, TypeCNL, TypeCHG, TypeSPL:
 		return true
 	}
 	return false
@@ -119,6 +153,10 @@ var (
 	field8Re        = regexp.MustCompile(`^([IVYZ])([SNGMX])$`)
 	field9Re        = regexp.MustCompile(`^(?:(\d{1,2}))?([A-Z0-9]{2,4})/([LMHJ])$`)
 	field18Re       = regexp.MustCompile(`\b([A-Z]{3,4})/`)
+	// field19Re is an indicator of item 19 at the start of an element.
+	field19Re = regexp.MustCompile(`(?:^| )([EPRSJDANC])/`)
+	// enduranceRe is an endurance after an element of item 18.
+	enduranceRe = regexp.MustCompile(` E/\d{4}(?: |$)`)
 )
 
 // Build renders the message. Field 15 may hold newlines; they are kept, as
@@ -141,6 +179,14 @@ func Build(m *Message) (string, error) {
 		}
 		other = strings.Join(parts, " ")
 	}
+	supplementary := ""
+	if len(m.Supplementary) > 0 {
+		var parts []string
+		for _, it := range m.Supplementary {
+			parts = append(parts, it.Key+"/"+it.Value)
+		}
+		supplementary = "\n-" + strings.Join(parts, " ")
+	}
 	switch m.Type {
 	case TypeFPL:
 		if m.Rules == "" || m.AircraftType == "" || m.Departure == "" || m.Route == "" || m.Destination == "" {
@@ -155,7 +201,16 @@ func Build(m *Message) (string, error) {
 			dest += " " + strings.Join(m.Alternates, " ")
 		}
 		fmt.Fprintf(&b, "-%s\n", dest)
-		fmt.Fprintf(&b, "-%s)", other)
+		fmt.Fprintf(&b, "-%s%s)", other, supplementary)
+	case TypeSPL:
+		if m.Departure == "" || m.Destination == "" || len(m.Supplementary) == 0 {
+			return "", fmt.Errorf("ats: an SPL needs fields 13, 16 and 19")
+		}
+		dest := m.Destination + m.EET
+		if len(m.Alternates) > 0 {
+			dest += " " + strings.Join(m.Alternates, " ")
+		}
+		fmt.Fprintf(&b, "-%s-%s\n-%s%s)", dep, dest, other, supplementary)
 	case TypeDEP, TypeDLA, TypeCNL:
 		if m.Departure == "" || m.Destination == "" {
 			return "", fmt.Errorf("ats: a %s needs fields 13 and 16", m.Type)
@@ -214,7 +269,7 @@ func Parse(text string) (*Message, error) {
 	}
 	m := &Message{Type: Type(fields[0])}
 	switch m.Type {
-	case TypeFPL, TypeDEP, TypeARR, TypeDLA, TypeCNL, TypeCHG:
+	case TypeFPL, TypeDEP, TypeARR, TypeDLA, TypeCNL, TypeCHG, TypeSPL:
 	default:
 		return nil, fmt.Errorf("ats: unknown message type %q", fields[0])
 	}
@@ -251,7 +306,20 @@ func Parse(text string) (*Message, error) {
 			m.Alternates = destParts[1:]
 		}
 		if len(rest) > 6 {
-			m.Other = parseOther(strings.Join(rest[6:], " "))
+			m.Other, m.Supplementary = parseOtherAndSupplementary(rest[6:])
+		}
+	case TypeSPL:
+		if len(rest) < 2 {
+			return nil, fmt.Errorf("ats: an SPL needs fields 13, 16 and 19")
+		}
+		m.Departure, m.EOBT = splitAerodrome(rest[0])
+		destParts := strings.Fields(rest[1])
+		if len(destParts) > 0 {
+			m.Destination, m.EET = splitAerodrome(destParts[0])
+			m.Alternates = destParts[1:]
+		}
+		if len(rest) > 2 {
+			m.Other, m.Supplementary = parseOtherAndSupplementary(rest[2:])
 		}
 	case TypeDEP, TypeDLA, TypeCNL:
 		if len(rest) < 2 {
@@ -373,6 +441,46 @@ func parseOther(s string) []Item {
 	}
 	if len(out) == 0 {
 		out = append(out, Item{Key: "RMK", Value: s})
+	}
+	return out
+}
+
+// parseOtherAndSupplementary reads the fields after field 16 of an FPL or
+// an SPL: field 18, and item 19 when the message has it. Item 19 is a
+// field that begins with one of its indicators, and each field after it.
+// It is also an endurance that follows the last element of field 18 with a
+// space, and the text after that endurance.
+func parseOtherAndSupplementary(fields []string) (other, supplementary []Item) {
+	eighteen := fields
+	for i, f := range fields {
+		if loc := field19Re.FindStringIndex(f); loc != nil && loc[0] == 0 {
+			eighteen = fields[:i]
+			supplementary = parseSupplementary(strings.Join(fields[i:], " "))
+			break
+		}
+	}
+	text := strings.Join(eighteen, " ")
+	if supplementary == nil {
+		if loc := enduranceRe.FindStringIndex(text); loc != nil {
+			supplementary = parseSupplementary(text[loc[0]+1:])
+			text = text[:loc[0]]
+		}
+	}
+	return parseOther(text), supplementary
+}
+
+// parseSupplementary reads item 19: indicator/value pairs, each value up
+// to the next indicator.
+func parseSupplementary(s string) []Item {
+	s = strings.TrimSpace(s)
+	locs := field19Re.FindAllStringSubmatchIndex(s, -1)
+	var out []Item
+	for i, loc := range locs {
+		end := len(s)
+		if i+1 < len(locs) {
+			end = locs[i+1][0]
+		}
+		out = append(out, Item{Key: s[loc[2]:loc[3]], Value: strings.TrimSpace(s[loc[1]:end])})
 	}
 	return out
 }
