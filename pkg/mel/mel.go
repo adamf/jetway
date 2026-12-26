@@ -256,7 +256,7 @@ type Item struct {
 func (it Item) Chapter() int {
 	head, _, _ := strings.Cut(strings.TrimSpace(it.Number), "-")
 	n, err := strconv.Atoi(head)
-	if err != nil || n < 1 || n > 99 {
+	if err != nil || n > 99 {
 		return 0
 	}
 	return n
@@ -374,9 +374,7 @@ func (d Deferral) Over(depart, arrive time.Time) bool {
 	if !d.Due.IsZero() && !depart.Before(d.Due) {
 		return true
 	}
-	if d.Item.Category != A {
-		return false
-	}
+	// An item of another category than A has no interval of its own.
 	iv := d.Item.Interval
 	if iv.Flights > 0 && d.Flights >= iv.Flights {
 		return true

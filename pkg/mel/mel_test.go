@@ -116,6 +116,11 @@ func TestTheDaysAreOfTheZoneOfTheRecord(t *testing.T) {
 	if n, ok := c.DaysLeft(time.Date(2027, 3, 13, 12, 0, 0, 0, ny)); !ok || n != 7 {
 		t.Errorf("on the 13th it has %d days left, want 7: the 14th to the 20th", n)
 	}
+	// 22:00 on the 13th in New York is the 14th in UTC, and it is the 13th
+	// that counts.
+	if n, ok := c.DaysLeft(time.Date(2027, 3, 13, 22, 0, 0, 0, ny).UTC()); !ok || n != 7 {
+		t.Errorf("at 22:00 on the 13th, given in UTC, it has %d days left, want 7", n)
+	}
 }
 
 func TestADeferralIsOverWhenTheFlightLeavesAtTheEndOrAfter(t *testing.T) {
@@ -380,9 +385,14 @@ func TestTheLogOfAFleet(t *testing.T) {
 	if ok, why := l.CanFly("N101", short); ok || len(why) != 1 || why[0].Kind != KindInterval || why[0].Deferral != air.ID || !strings.Contains(why[0].Text, "1 February 2027") {
 		t.Errorf("N101 after the interval of the pack: %v %+v", ok, why)
 	}
-	// The pack is repaired, and the leg flies.
-	if _, err := l.Close(air.ID, at(t, "2027-01-31 03:00"), "pack valve replaced"); err != nil {
+	// The pack is repaired, and the leg flies. The closed deferral stops no
+	// leg: not for its interval, and not for its limit.
+	done, err := l.Close(air.ID, at(t, "2027-01-31 03:00"), "pack valve replaced")
+	if err != nil {
 		t.Fatal(err)
+	}
+	if why := done.Stops(ocean); len(why) != 0 || done.Open() || done.Action != "pack valve replaced" {
+		t.Errorf("the closed deferral %+v stops the leg over the ocean: %+v", done, why)
 	}
 	if ok, why := l.CanFly("N101", short); !ok {
 		t.Errorf("N101 with the pack repaired is stopped: %+v", why)
@@ -437,12 +447,24 @@ func TestTheLogOfAFleet(t *testing.T) {
 	if next, _ := back.Defer("N303", light, jan26, ""); next.ID != "D000005" {
 		t.Errorf("the next ID is %s, want D000005", next.ID)
 	}
+	// A deferral with an interval in flights has no time at which it is
+	// due: it is after the others in the list, and it is due by no time.
+	wiper, err := l.Defer("N101", Item{Number: "30-42-01", Category: A, Interval: Interval{Flights: 3}}, jan26, "ORD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if open := l.Open("N101"); len(open) != 3 || open[2].ID != wiper.ID || open[0].ID != unit.ID {
+		t.Errorf("the open deferrals of N101 with one in flights: %v", ids(open))
+	}
+	if due := l.DueBy(at(t, "2030-01-01 00:00")); len(due) != 3 || strings.Contains(ids(due), wiper.ID) {
+		t.Errorf("due by 2030: %v", ids(due))
+	}
 	// A deferral that was closed before February is forgotten. The pack was
 	// closed on 31 January.
 	if n := l.Forget(at(t, "2027-01-31 03:00")); n != 0 {
 		t.Errorf("%d deferrals closed before their time of closing", n)
 	}
-	if n := l.Forget(at(t, "2027-02-01 00:00")); n != 1 || len(l.Deferrals()) != 3 {
+	if n := l.Forget(at(t, "2027-02-01 00:00")); n != 1 || len(l.Deferrals()) != 4 {
 		t.Errorf("forgot %d, and %d are left", n, len(l.Deferrals()))
 	}
 }
