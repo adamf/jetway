@@ -255,7 +255,11 @@ func BuildParts(kind Kind, flight, date, board string, groups []Group) ([]string
 				take, used := 0, 0
 				for take < len(pending) {
 					n := len(nameLines(pending[take]))
-					if used+n > room && take > 0 {
+					// An item that does not fit begins the next part,
+					// unless it is the first item of a part: a part
+					// with names in it does not take an item past its
+					// room.
+					if used+n > room && (take > 0 || lines > 2) {
 						break
 					}
 					used += n
