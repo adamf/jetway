@@ -50,6 +50,7 @@ import (
 	"time"
 
 	"github.com/adamf/jetway/pkg/baggage"
+	"github.com/adamf/jetway/pkg/cabin"
 	"github.com/adamf/jetway/pkg/pnl"
 	"github.com/adamf/jetway/pkg/pnr"
 )
@@ -104,6 +105,55 @@ const (
 	// passenger was accepted.
 	OversaleEquipment Oversale = "equipment"
 )
+
+// Move is why a passenger sits in another cabin than the one booked.
+type Move string
+
+const (
+	// MovePaid is a seat in a higher cabin that the passenger bought
+	// from the carrier after the booking.
+	MovePaid Move = "paid"
+	// MoveStanding is a seat in a higher cabin that the carrier gave to a
+	// member of its frequent flyer programme.
+	MoveStanding Move = "standing"
+	// MoveOversold is a seat in another cabin for a passenger whose own
+	// cabin had more passengers than seats.
+	MoveOversold Move = "oversold"
+	// MoveEquipment is a seat in another cabin on the aircraft that took
+	// the flight in place of the planned one.
+	MoveEquipment Move = "equipment"
+	// MoveAgent is a seat in another cabin that an agent gave, with no
+	// other reason on the record.
+	MoveAgent Move = "agent"
+)
+
+// moveTo seats the passenger's record in a cabin and keeps the booked
+// cabin: in UpgradedFrom when the new cabin is in front of it, and in
+// DowngradedFrom when it is behind. A move back to the booked cabin
+// clears the record of the move.
+func (p *Passenger) moveTo(comp string, why Move) {
+	booked := p.Booked()
+	p.UpgradedFrom, p.DowngradedFrom, p.Moved = "", "", ""
+	switch {
+	case cabin.Higher(comp, booked):
+		p.UpgradedFrom, p.Moved = booked, why
+	case cabin.Higher(booked, comp):
+		p.DowngradedFrom, p.Moved = booked, why
+	}
+	p.Compartment = comp
+}
+
+// Booked is the cabin that the passenger was booked in, whichever cabin
+// seats the passenger now.
+func (p *Passenger) Booked() string {
+	switch {
+	case p.UpgradedFrom != "":
+		return p.UpgradedFrom
+	case p.DowngradedFrom != "":
+		return p.DowngradedFrom
+	}
+	return p.Compartment
+}
 
 // Category is how the final sales message classifies a passenger relative to
 // the name list. Empty is the ordinary case: listed and handled as listed.
@@ -222,8 +272,12 @@ type Passenger struct {
 	// OffloadReason says why an offloaded passenger came off.
 	OffloadReason string `json:"offload_reason,omitempty"`
 	// UpgradedFrom is the cabin that the passenger was booked in, when
-	// the airport moved the passenger into a higher one (Upgrade).
-	UpgradedFrom string `json:"upgraded_from,omitempty"`
+	// the airport moved the passenger into a higher one. DowngradedFrom
+	// is the booked cabin of a passenger who sits in a lower one. At most
+	// 1 of the 2 is set, and Moved says why the passenger was moved.
+	UpgradedFrom   string `json:"upgraded_from,omitempty"`
+	DowngradedFrom string `json:"downgraded_from,omitempty"`
+	Moved          Move   `json:"moved,omitempty"`
 
 	// Oversale is set while a passenger with a claim to a seat waits for
 	// one, and stays on a passenger who was denied boarding as the cause.

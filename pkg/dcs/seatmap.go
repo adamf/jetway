@@ -5,12 +5,15 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/adamf/jetway/pkg/cabin"
 )
 
 // Section is one run of identical rows in a cabin.
 type Section struct {
 	// Compartment is the cabin code the industry uses on load messages: F,
-	// C or Y. Booking classes map onto these; see Cabin.CompartmentFor.
+	// C, W or Y (pkg/cabin). Booking classes map onto these; see
+	// Cabin.CompartmentFor.
 	Compartment string `json:"compartment"`
 	FromRow     int    `json:"from_row"`
 	ToRow       int    `json:"to_row"`
@@ -24,6 +27,9 @@ func (s Section) perRow() int { return len(strings.ReplaceAll(s.Letters, " ", ""
 // CabinLayout is an aircraft type's seating.
 type CabinLayout struct {
 	Sections []Section `json:"sections"`
+	// Classes is the carrier's own table of booking classes by cabin. A
+	// layout with none uses the standard table (cabin.Standard).
+	Classes cabin.Table `json:"classes,omitempty"`
 }
 
 // Seats is the total seat count.
@@ -36,14 +42,14 @@ func (l CabinLayout) Seats() int {
 }
 
 // Version renders the configuration as the load messages name it: seats
-// per compartment in F, C, Y order, e.g. C48Y312.
+// per compartment in F, C, W, Y order, e.g. C48W21Y188.
 func (l CabinLayout) Version() string {
 	counts := map[string]int{}
 	for _, s := range l.Sections {
 		counts[s.Compartment] += s.perRow() * (s.ToRow - s.FromRow + 1)
 	}
 	var b strings.Builder
-	for _, c := range []string{"F", "C", "Y"} {
+	for _, c := range cabin.Order() {
 		if counts[c] > 0 {
 			fmt.Fprintf(&b, "%s%d", c, counts[c])
 		}
@@ -75,14 +81,14 @@ func (c *Cabin) reindex(pax []*Passenger) {
 	}
 }
 
-// compartments lists the cabin codes present, in F, C, Y order.
+// compartments lists the cabin codes present, in F, C, W, Y order.
 func (c *Cabin) compartments() []string {
 	have := map[string]bool{}
 	for _, s := range c.Layout.Sections {
 		have[s.Compartment] = true
 	}
 	var out []string
-	for _, code := range []string{"F", "C", "Y"} {
+	for _, code := range cabin.Order() {
 		if have[code] {
 			out = append(out, code)
 		}
@@ -90,38 +96,20 @@ func (c *Cabin) compartments() []string {
 	return out
 }
 
-// CompartmentFor maps a booking class to the cabin that seats it. First
-// class codes go to F, business to C, everything else to Y; a cabin the
-// aircraft does not have falls to the next one down, and an all-economy
-// aircraft seats everyone in Y.
+// Compartments lists the cabins that the aircraft has, from the front.
+func (c *Cabin) Compartments() []string { return c.compartments() }
+
+// CompartmentFor maps a booking class to the cabin that seats it. The
+// class has its cabin from the layout's table of classes, or from the
+// standard table. A cabin that the aircraft does not have falls to the
+// nearest cabin behind it, and then to the nearest in front
+// (cabin.Seats). An aircraft of 1 cabin seats each passenger in it.
 func (c *Cabin) CompartmentFor(class string) string {
-	comps := c.compartments()
-	has := func(code string) bool {
-		for _, x := range comps {
-			if x == code {
-				return true
-			}
-		}
-		return false
+	have := map[string]bool{}
+	for _, s := range c.Layout.Sections {
+		have[s.Compartment] = true
 	}
-	var want []string
-	switch class {
-	case "F", "A", "P", "R":
-		want = []string{"F", "C", "Y"}
-	case "J", "C", "D", "I", "Z":
-		want = []string{"C", "Y", "F"}
-	default:
-		want = []string{"Y", "C", "F"}
-	}
-	for _, w := range want {
-		if has(w) {
-			return w
-		}
-	}
-	if len(comps) > 0 {
-		return comps[0]
-	}
-	return "Y"
+	return cabin.Seats(c.Layout.Classes.Of(class), func(code string) bool { return have[code] })
 }
 
 // Free counts the unoccupied seats in a compartment; empty counts the cabin.

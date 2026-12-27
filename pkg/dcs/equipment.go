@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"sort"
+
+	"github.com/adamf/jetway/pkg/cabin"
 )
 
 // EquipmentChange is what substituting the aircraft did to a flight under
@@ -81,10 +83,21 @@ func (s *Station) ChangeEquipment(ctx context.Context, k Key, eq Equipment) (*Eq
 		if comp == "" {
 			comp = f.Cabin.CompartmentFor(p.Class)
 		}
+		// An aircraft that has not the passenger's cabin seats the
+		// passenger in the nearest cabin behind it.
+		has := map[string]bool{}
+		for _, c := range f.Cabin.compartments() {
+			has[c] = true
+		}
+		comp = cabin.Seats(comp, func(c string) bool { return has[c] })
 		seats, err := f.Cabin.Assign(comp, 1)
 		if err != nil || len(seats) == 0 {
-			// No seat in their cabin: try any cabin before turning them away.
-			for _, c := range f.Cabin.compartments() {
+			// No seat in their cabin: a cabin in front before a cabin
+			// behind, before turning them away.
+			for _, c := range cabin.Others(comp) {
+				if !has[c] {
+					continue
+				}
 				if seats, err = f.Cabin.Assign(c, 1); err == nil && len(seats) > 0 {
 					break
 				}
@@ -104,6 +117,11 @@ func (s *Station) ChangeEquipment(ctx context.Context, k Key, eq Equipment) (*Eq
 			continue
 		}
 		p.Seat = seats[0]
+		// A passenger whom the new aircraft seats in another cabin keeps
+		// the booked cabin on the record.
+		if now, ok := f.Cabin.Has(p.Seat); ok && now != p.Compartment {
+			p.moveTo(now, MoveEquipment)
+		}
 		ch.Reseated = append(ch.Reseated, p)
 	}
 	f.alert(now, "equipment_change", fmt.Sprintf("aircraft changed %s to %s (%s): %d kept their seat, %d re-seated, %d displaced",

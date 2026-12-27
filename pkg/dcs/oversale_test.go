@@ -55,7 +55,8 @@ func named(f *Flight, surname string) *Passenger {
 // 5 flew (ALFA, CHARLIE, DELTA, ECHO, HOTEL) and 2 were denied boarding
 // (BRAVO by agreement, INDIA not). No seat left empty. The count for
 // business: 1 booked, 1 no-show, and the seat flew with an economy
-// passenger in it.
+// passenger in it. That passenger, ECHO, is the 1 of economy's count who
+// flew in a cabin in front.
 func TestOversoldCabinIsResolvedInOrder(t *testing.T) {
 	ctx := context.Background()
 	s := small(t)
@@ -224,7 +225,7 @@ func TestOversoldCabinIsResolvedInOrder(t *testing.T) {
 	}
 
 	tally := cl.Flight.Tally()
-	if got, want := tally["Y"], (Tally{Seats: 4, Booked: 8, NoShows: 1, Denied: 2, Volunteers: 1, Boarded: 5}); got != want {
+	if got, want := tally["Y"], (Tally{Seats: 4, Booked: 8, NoShows: 1, Denied: 2, Volunteers: 1, Boarded: 5, Up: 1}); got != want {
 		t.Errorf("economy: %+v, want %+v", got, want)
 	}
 	if got, want := tally["C"], (Tally{Seats: 1, Booked: 1, NoShows: 1}); got != want {

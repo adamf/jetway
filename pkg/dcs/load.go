@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/adamf/jetway/pkg/cabin"
 )
 
 // StandardWeights are the passenger weights load control uses when nobody
@@ -246,7 +248,7 @@ type Load struct {
 	Adults   int `json:"adults"`
 	Children int `json:"children"`
 	Infants  int `json:"infants"`
-	// ByCompartment is passengers per cabin, in F, C, Y order as listed in
+	// ByCompartment is passengers per cabin, in F, C, W, Y order as listed in
 	// Compartments order on the messages.
 	ByCompartment map[string]int `json:"by_compartment"`
 	Bags          int            `json:"bags"`
@@ -570,7 +572,7 @@ func (t *AircraftType) Loadsheet(f *Flight, l *Load, at time.Time) string {
 	}
 	line("LOAD IN COMPARTMENTS   %d   %s", l.BagKilos+l.Cargo+l.Mail, strings.Join(holds, " "))
 	pax := []string{}
-	for _, c := range []string{"F", "C", "Y"} {
+	for _, c := range cabin.Order() {
 		if n, ok := l.ByCompartment[c]; ok && n > 0 {
 			pax = append(pax, fmt.Sprintf("%d", n))
 		}

@@ -3,6 +3,8 @@ package inventory
 import (
 	"sort"
 	"strings"
+
+	"github.com/adamf/jetway/pkg/cabin"
 )
 
 // An analyst's holds over the optimiser.
@@ -163,11 +165,11 @@ func (inv *Inventory) Departure(carrier, flight, wireDate, board string) (cabins
 	for c := range comps {
 		names = append(names, c)
 	}
-	// First, then business, then the main cabin.
-	rank := map[string]int{"F": 0, "C": 1, "Y": 2}
+	// From the front of the aircraft: first, business, premium economy
+	// and the main cabin.
 	sort.Slice(names, func(i, j int) bool {
-		ri, iok := rank[names[i]]
-		rj, jok := rank[names[j]]
+		ri, rj := cabin.Rank(names[i]), cabin.Rank(names[j])
+		iok, jok := ri >= 0, rj >= 0
 		if iok && jok {
 			return ri < rj
 		}

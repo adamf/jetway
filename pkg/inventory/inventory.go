@@ -33,6 +33,7 @@ import (
 	"time"
 
 	"github.com/adamf/jetway/pkg/avail"
+	"github.com/adamf/jetway/pkg/cabin"
 	"github.com/adamf/jetway/pkg/gateway"
 	"github.com/adamf/jetway/pkg/pnr"
 	"github.com/adamf/jetway/pkg/rescode"
@@ -73,6 +74,9 @@ type Inventory struct {
 	// share of its seats, at least MinWaitlist. Default a tenth and two.
 	WaitlistShare float64
 	MinWaitlist   int
+	// Classes is the carrier's own table of booking classes by cabin.
+	// Nil is the standard table (pkg/cabin).
+	Classes cabin.Table
 	// ClosedClasses never sell, whatever the cabin holds.
 	ClosedClasses map[string]bool
 	// Levels, when set, is the class ladder revenue management publishes
@@ -113,23 +117,19 @@ func New(carrier string, capacity Capacity) *Inventory {
 }
 
 // CompartmentFor maps a booking class onto the cabin it sells from, given
-// the cabins the aircraft has.
+// the cabins the aircraft has, by the standard table of classes
+// (pkg/cabin). A class of a cabin that the aircraft has not sells from
+// the nearest cabin behind it, and then from the nearest in front.
 func CompartmentFor(class string, compartments map[string]int) string {
-	var want []string
-	switch class {
-	case "F", "A", "P", "R":
-		want = []string{"F", "C", "Y"}
-	case "J", "C", "D", "I", "Z":
-		want = []string{"C", "Y", "F"}
-	default:
-		want = []string{"Y", "C", "F"}
-	}
-	for _, w := range want {
-		if _, ok := compartments[w]; ok {
-			return w
-		}
-	}
-	return "Y"
+	return CompartmentIn(nil, class, compartments)
+}
+
+// CompartmentIn is CompartmentFor by a carrier's own table of classes.
+func CompartmentIn(t cabin.Table, class string, compartments map[string]int) string {
+	return cabin.Seats(t.Of(class), func(code string) bool {
+		_, ok := compartments[code]
+		return ok
+	})
 }
 
 func poolKey(carrier, flight, date, board, comp string) string {
@@ -162,7 +162,7 @@ func (inv *Inventory) cabin(carrier, flight, date, board, class string) (key, co
 	if !ok || len(comps) == 0 {
 		return "", "", 0, false
 	}
-	comp = CompartmentFor(class, comps)
+	comp = CompartmentIn(inv.Classes, class, comps)
 	return poolKey(carrier, flight, date, board, comp), comp, comps[comp], true
 }
 
@@ -416,7 +416,7 @@ func (inv *Inventory) Publish(r *metrics.Registry) {
 func (inv *Inventory) commit(s pnr.Segment, status string) {
 	key, _, ok := inv.pool(s.Carrier, s.FlightNum, s.WireDate, s.Board, s.Class)
 	if !ok {
-		key = poolKey(s.Carrier, s.FlightNum, s.WireDate, s.Board, CompartmentFor(s.Class, nil))
+		key = poolKey(s.Carrier, s.FlightNum, s.WireDate, s.Board, CompartmentIn(inv.Classes, s.Class, nil))
 	}
 	switch status {
 	case "KK", "KL", "TK", "HK":
@@ -449,7 +449,7 @@ func (inv *Inventory) Release(ctx context.Context, s pnr.Segment, was string) {
 	defer inv.mu.Unlock()
 	key, _, ok := inv.pool(s.Carrier, s.FlightNum, s.WireDate, s.Board, s.Class)
 	if !ok {
-		key = poolKey(s.Carrier, s.FlightNum, s.WireDate, s.Board, CompartmentFor(s.Class, nil))
+		key = poolKey(s.Carrier, s.FlightNum, s.WireDate, s.Board, CompartmentIn(inv.Classes, s.Class, nil))
 	}
 	switch was {
 	case "KK", "KL", "TK", "HK":

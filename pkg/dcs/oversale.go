@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"sort"
 	"time"
+
+	"github.com/adamf/jetway/pkg/cabin"
 )
 
 // An oversold cabin.
@@ -22,7 +24,12 @@ import (
 //     standby ahead of every other, with their bags held.
 //  2. When check-in closes, the passengers on the list who have not come
 //     have lost their seats. Those who wait take the free seats, in
-//     their own cabin first and in another cabin when it is full.
+//     their own cabin first. When it is full a passenger moves up: to
+//     the nearest cabin in front that has a free seat. A passenger moves
+//     down to a cabin behind only when no cabin in front has a seat
+//     (cabin.Others). The record of the passenger keeps the booked cabin
+//     and the cause (UpgradedFrom, DowngradedFrom, Moved), because a
+//     passenger who is moved down is owed a part of the fare.
 //  3. If some still wait, the agent asks seated passengers to give up
 //     their seats for the carrier's offer. Each volunteer's seat goes to
 //     the passenger who has waited longest. A volunteer is a denied
@@ -116,8 +123,10 @@ func (f *Flight) claimants(rank func(f *Flight, p *Passenger) int) []*Passenger 
 }
 
 // seatClaimants seats the passengers who wait with a claim in whatever
-// seats are free, in their own cabin first and in any other when it is
-// full, and returns those it seated.
+// seats are free, and returns those it seated. A passenger has a seat of
+// the booked cabin first. When that cabin is full the passenger is tried
+// in each cabin in front, the nearest first, and then in each cabin
+// behind, the nearest first.
 func (s *Station) seatClaimants(f *Flight) []*Passenger {
 	var seated []*Passenger
 	// An infant who waits goes with the adult: when a passenger of the
@@ -140,10 +149,10 @@ func (s *Station) seatClaimants(f *Flight) []*Passenger {
 			withInfants(p)
 			continue
 		}
-		for _, comp := range f.Cabin.compartments() {
+		for _, comp := range cabin.Others(p.Compartment) {
 			// While check-in is open a seat in another cabin may be owed
 			// to a passenger who has not come yet.
-			if comp == p.Compartment || (f.State == StateOpen && f.spare(comp) <= 0) {
+			if f.State == StateOpen && f.spare(comp) <= 0 {
 				continue
 			}
 			seats, err := f.Cabin.Assign(comp, 1)
@@ -282,6 +291,11 @@ type Tally struct {
 	Volunteers int `json:"volunteers"`
 	// Boarded is the booked passengers who flew.
 	Boarded int `json:"boarded"`
+	// Up is the booked passengers who flew in a cabin in front of this
+	// one, and Down those who flew in a cabin behind it. Both are in
+	// Boarded.
+	Up   int `json:"up,omitempty"`
+	Down int `json:"down,omitempty"`
 	// Others is the passengers who flew without a booking on the list:
 	// go-shows, no-records and staff.
 	Others int `json:"others"`
@@ -333,6 +347,12 @@ func (f *Flight) Tally() map[string]Tally {
 			}
 		case StatusBoarded:
 			t.Boarded++
+			switch {
+			case p.UpgradedFrom != "":
+				t.Up++
+			case p.DowngradedFrom != "":
+				t.Down++
+			}
 		}
 		out[comp] = t
 	}

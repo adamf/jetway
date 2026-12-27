@@ -29,6 +29,10 @@ type AcceptRequest struct {
 	Inbound *Connection `json:"inbound,omitempty"`
 	// Force is a supervisor override: accept after check-in has closed.
 	Force bool `json:"force,omitempty"`
+	// Moved is the cause on the record when Seat is in another cabin than
+	// the booked one. With none, the cause is that of the passenger's
+	// wait for a seat, or an agent's choice.
+	Moved Move `json:"moved,omitempty"`
 }
 
 // Acceptance is the result: the passengers as accepted and the tags issued.
@@ -151,7 +155,19 @@ func (s *Station) accept(f *Flight, targets []*Passenger, req AcceptRequest) (*A
 			// Seating across cabins is a real thing -- an upgrade -- and it
 			// is a decision, so it is recorded on the flight.
 			f.alert(s.now(), "seated_out_of_compartment", fmt.Sprintf("%s booked %s seated in %s at %s", p.Display(), p.Compartment, comp, seat))
-			p.Compartment = comp
+			// A passenger who waited for a seat is moved because the
+			// booked cabin has none. The cause of the wait is the cause
+			// of the move.
+			why := MoveAgent
+			switch {
+			case req.Moved != "":
+				why = req.Moved
+			case p.Oversale == OversaleEquipment:
+				why = MoveEquipment
+			case p.Oversale != "":
+				why = MoveOversold
+			}
+			p.moveTo(comp, why)
 		}
 		seats[p.ID] = seat
 	} else {
