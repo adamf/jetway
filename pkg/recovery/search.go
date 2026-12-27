@@ -542,6 +542,15 @@ func (s *search) moves(f int32) [][]edit {
 			}
 		}
 	}
+	if d.ac[f] < 0 && stuck {
+		// A flight that has no aircraft in the day: an aircraft that is
+		// at its airport flies it.
+		for _, v := range s.there(s.visA[fm.from], s.routeA, -1, f) {
+			if es, ok := s.give(eAC, []int32{f}, v.res, nil); ok {
+				add(es...)
+			}
+		}
+	}
 	if !m.crews || m.p.FixedCrews {
 		return out
 	}
