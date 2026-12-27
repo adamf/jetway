@@ -187,6 +187,12 @@ func TestACrewOverItsLimitAndAReserve(t *testing.T) {
 	if pl.Count.Reserves != 1 || pl.Count.CrewOut != 1 || pl.Flights[1].Dep != 750 {
 		t.Fatalf("the plan in numbers: %+v, and F2 leaves at %d", pl.Count, pl.Flights[1].Dep)
 	}
+	// A carrier whose crews keep their flights has no reserve for F2.
+	p.FixedCrews = true
+	if pl := Solve(p, Options{}); pl.Cost.Total() != 7450 || pl.Count.Reserves != 0 || !pl.Flights[1].Cancelled || pl.Flights[1].Why != "its crew is over its limits" {
+		t.Fatalf("with the crews fixed the plan costs %d with %d reserves, and F2 is %+v: want 7450, none, and cancelled for its crew", pl.Cost.Total(), pl.Count.Reserves, pl.Flights[1])
+	}
+	p.FixedCrews = false
 	// With a limit of 210 minutes the crew may fly F2, and the plan has no
 	// move.
 	p.Legal = firstCrew(210)

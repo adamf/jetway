@@ -289,9 +289,14 @@ type Problem struct {
 	Flights  []Flight
 	Aircraft []Aircraft
 	// Crews is the crews. With none, the plan has no crews in it: each
-	// flight has a crew.
-	Crews   []Crew
-	Parties []Party
+	// flight has a crew. FixedCrews says each crew keeps its flights: the
+	// plan gives no flight to another crew, calls no reserve and
+	// positions no crew. A flight still waits for its crew, and does not
+	// fly when its crew is at another airport or may not fly it. It is
+	// for a carrier whose desk has no means to move a crew.
+	Crews      []Crew
+	FixedCrews bool
+	Parties    []Party
 	// Airports is what each airport cannot take, by its code.
 	Airports map[string]Airport
 	Costs    Costs

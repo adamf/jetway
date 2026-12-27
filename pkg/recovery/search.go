@@ -542,7 +542,7 @@ func (s *search) moves(f int32) [][]edit {
 			}
 		}
 	}
-	if !m.crews {
+	if !m.crews || m.p.FixedCrews {
 		return out
 	}
 	c := d.cr[f]
@@ -707,6 +707,9 @@ func (s *search) descend() {
 				}
 			}
 			for c := range s.m.p.Crews {
+				if s.m.p.FixedCrews {
+					break
+				}
 				if must := s.m.crMust[c]; must >= 0 && s.base.crEnd[c] != must && !s.timeUp() && s.best(s.strays(eCR, int32(c))) {
 					any = true
 				}
