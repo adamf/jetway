@@ -470,6 +470,7 @@ contribution available.
 | `pkg/paxlst` | Advance passenger information: the UN/EDIFACT PAXLST list a border agency receives before departure, to the public WCO/IATA/ICAO guide |
 | `pkg/iatci` | Inter-airline through check-in: the DCQCKI/DCRCKA dialogue by which one carrier's DCS checks a connecting passenger in on another's flight |
 | `pkg/irops` | Irregular operations: the engine that works the schedule-change queue, rebooking a cancelled flight's passengers onto the next seat over the same city pair, or over a routing of several legs for the rest of the trip. `Reaccommodate` is the airline's own side: it moves the bookings in the airline's book when the airline cancels a flight |
+| `pkg/recovery` | The recovery of 1 carrier's disrupted day. `Solve` takes the flights that have not landed, the aircraft, the crews, the passengers as parties with their whole trips, what each airport cannot take, and the costs. It gives a plan for the rest of the day: the time, the aircraft and the crew of each flight, the flights that do not fly, the moves, and the cost of the day line by line. The method is a local search with a look-ahead of 2 moves over an exact simulation of the day, inside a limit of time. It proves nothing about its plan, and it needs no solver of linear programs. The package has no data of an airline: each time, seat, limit and cost is an input |
 | `pkg/notify` | Notices to passengers: 1 for each contact of a booking (`SSR CTCE`, `SSR CTCM`), with the passengers whom it is for, when a flight is cancelled, retimed or put back, or the passengers are moved. Each passenger is told a thing once. The package records the passengers whom it could not reach, and hands each notice to a sink: a log, or a URL that takes JSON. `notify:` in the configuration turns it on |
 | `pkg/ingress` | MATIP, HTTPS, TCP and file-drop listeners, and peer identity |
 | `pkg/egress` | Outbound delivery with backoff and restart recovery; `link_dial` holds a bidirectional framed link open to another node, which is how one switch trunks to another |
@@ -673,7 +674,9 @@ control system (`pkg/dcs`) and an NDC order endpoint (`pkg/ndc`). It is
   that an operator deferred and checks their limits against a leg. It has
   no equipment list and no maintenance programme. `pkg/dispatch` works out
   the fuel of a flight from the figures that a carrier gives. It chooses no
-  route and has no aircraft data.
+  route and has no aircraft data. `pkg/recovery` plans the rest of 1
+  carrier's day from the figures that a caller gives. It proves nothing
+  about its plan, and it has no data of an airline.
 - a revenue accounting system beyond the settlement and proration files.
 - a fare filing. The fares in `pkg/fare` are a synthetic structure, not an
   ATPCO filing.
