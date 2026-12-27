@@ -313,4 +313,19 @@ func TestASmallerAircraftSeatsACabinThatItHasNot(t *testing.T) {
 	if yann.Compartment != "Y" || yann.DowngradedFrom != "" || yann.UpgradedFrom != "" || yann.Moved != "" {
 		t.Errorf("YANN: in %s, down from %q, up from %q, moved %q; want Y and no move", yann.Compartment, yann.DowngradedFrom, yann.UpgradedFrom, yann.Moved)
 	}
+	// WALT alone is accepted, and business on the new aircraft has a free
+	// seat. WALT still sits in the main cabin: a passenger of a cabin
+	// that the aircraft has not is seated behind that cabin, and not in
+	// front of it.
+	s = four(t)
+	fourList(t, s)
+	if _, err := s.Accept(ctx, testKey, AcceptRequest{Locator: "WWW001"}); err != nil {
+		t.Fatal(err)
+	}
+	if ch, err = s.ChangeEquipment(ctx, testKey, Equipment{Type: "PAIR"}); err != nil {
+		t.Fatal(err)
+	}
+	if walt = named(ch.Flight, "WALT"); walt.Compartment != "Y" || walt.DowngradedFrom != "W" || ch.Flight.Cabin.Free("C") != 1 {
+		t.Errorf("WALT alone: in %s, down from %q, with %d free seats in business; want Y, down from W, and 1", walt.Compartment, walt.DowngradedFrom, ch.Flight.Cabin.Free("C"))
+	}
 }
