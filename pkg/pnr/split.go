@@ -118,6 +118,10 @@ func (p *PNR) Divide(paxRefs []int, childLocator string) (*PNR, error) {
 		keptTickets = append(keptTickets, t)
 	}
 
+	// The price follows the passengers: each record has the share of its
+	// own, and the 2 shares are the price that was divided.
+	child.Pricing, p.Pricing = dividePricing(p.Pricing, moving, moved, kept)
+
 	p.Passengers = keptPax
 	p.SSRs = keptSSRs
 	p.Tickets = keptTickets
@@ -132,6 +136,58 @@ func (p *PNR) Divide(paxRefs []int, childLocator string) (*PNR, error) {
 	p.remapPassengerRefs(parentMap)
 
 	return child, nil
+}
+
+// dividePricing divides a record's price between the passengers who move
+// and those who stay. It returns the price of the child and of the
+// parent, and nil for both when the record has no price.
+//
+// # The money
+//
+// A price that has a share for each passenger is divided by those
+// shares: the child has the sum of its passengers' base, taxes and total.
+// A price with no such shares is divided by the count of passengers. In
+// both cases the parent has what is left, so the 2 prices sum to the
+// price that was divided, to the cent.
+//
+// The carriers' own fees are a part of the taxes and have no share by
+// passenger, so they are divided as the taxes are. The fare calculation
+// and the fare components are of 1 adult, and each record keeps them.
+func dividePricing(pr *Pricing, moving map[int]bool, moved, kept int) (child, parent *Pricing) {
+	if pr == nil {
+		return nil, nil
+	}
+	c, k := *pr, *pr
+	c.Passengers, k.Passengers = nil, nil
+	c.Components = append([]FareComponent(nil), pr.Components...)
+	k.Components = append([]FareComponent(nil), pr.Components...)
+	c.Base, c.Taxes, c.Total = 0, 0, 0
+	if len(pr.Passengers) == moved+kept {
+		for _, pp := range pr.Passengers {
+			if moving[pp.Ref] {
+				c.Passengers = append(c.Passengers, pp)
+				c.Base += pp.Base
+				c.Taxes += pp.Taxes
+				c.Total += pp.Total
+				continue
+			}
+			k.Passengers = append(k.Passengers, pp)
+		}
+	}
+	if len(c.Passengers) != moved || len(k.Passengers) != kept {
+		// No share for each passenger: each passenger has the same part.
+		c.Passengers, k.Passengers = nil, nil
+		total := int64(moved + kept)
+		c.Base = pr.Base * int64(moved) / total
+		c.Taxes = pr.Taxes * int64(moved) / total
+		c.Total = c.Base + c.Taxes
+	}
+	c.CarrierFees = 0
+	if pr.Taxes > 0 {
+		c.CarrierFees = pr.CarrierFees * c.Taxes / pr.Taxes
+	}
+	k.Base, k.Taxes, k.Total, k.CarrierFees = pr.Base-c.Base, pr.Taxes-c.Taxes, pr.Total-c.Total, pr.CarrierFees-c.CarrierFees
+	return &c, &k
 }
 
 // seatShare divides a segment's seats between the two halves.
@@ -173,6 +229,13 @@ func (p *PNR) remapPassengerRefs(m map[int]int) {
 	for i := range p.Tickets {
 		if n, ok := m[p.Tickets[i].PaxRef]; ok {
 			p.Tickets[i].PaxRef = n
+		}
+	}
+	if p.Pricing != nil {
+		for i := range p.Pricing.Passengers {
+			if n, ok := m[p.Pricing.Passengers[i].Ref]; ok {
+				p.Pricing.Passengers[i].Ref = n
+			}
 		}
 	}
 }
