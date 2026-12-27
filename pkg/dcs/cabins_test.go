@@ -195,6 +195,50 @@ func TestAPassengerMovesDownWhenNoCabinInFrontHasASeat(t *testing.T) {
 	}
 }
 
+// A carrier that moves no passenger down: the station tries the cabins
+// in front alone. FAYE comes, so first is full. CORA waits for a seat in
+// a full business cabin and has none in front. CORA is not seated in
+// premium economy, which has a free seat, and is denied boarding at the
+// door.
+func TestACarrierThatMovesNoPassengerDown(t *testing.T) {
+	ctx := context.Background()
+	s := four(t)
+	s.OtherCabins = func(_ *Flight, p *Passenger) []string {
+		var out []string
+		for _, c := range cabin.Others(p.Compartment) {
+			if cabin.Higher(c, p.Compartment) {
+				out = append(out, c)
+			}
+		}
+		return out
+	}
+	fourList(t, s)
+	for _, loc := range []string{"FFF000", "CCC001", "WWW001", "CCC002"} {
+		if _, err := s.Accept(ctx, testKey, AcceptRequest{Locator: loc}); err != nil {
+			t.Fatalf("%s: %v", loc, err)
+		}
+	}
+	if _, _, err := s.CloseCheckIn(ctx, testKey); err != nil {
+		t.Fatal(err)
+	}
+	f := mustFlight(t, s)
+	if cora := named(f, "CORA"); !cora.Claimant() || cora.Seat != "" || cora.DowngradedFrom != "" {
+		t.Fatalf("CORA: %+v; want still to wait with no seat", cora)
+	}
+	for _, name := range []string{"FAYE", "CARL", "WALT"} {
+		if _, err := s.Board(ctx, testKey, named(f, name).ID); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	cl, err := s.CloseFlight(ctx, testKey, CloseOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := cl.Flight.Tally()["C"], (Tally{Seats: 1, Booked: 2, Boarded: 1, Denied: 1}); got != want {
+		t.Errorf("business: %+v, want %+v", got, want)
+	}
+}
+
 // An upgrade has its cause on the record. WALT in premium economy buys
 // the free seat in business after check-in closes: the record has the
 // booked cabin and "paid". A second move, back to premium economy,

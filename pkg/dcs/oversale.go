@@ -149,7 +149,11 @@ func (s *Station) seatClaimants(f *Flight) []*Passenger {
 			withInfants(p)
 			continue
 		}
-		for _, comp := range cabin.Others(p.Compartment) {
+		others := cabin.Others(p.Compartment)
+		if s.OtherCabins != nil {
+			others = s.OtherCabins(f, p)
+		}
+		for _, comp := range others {
 			// While check-in is open a seat in another cabin may be owed
 			// to a passenger who has not come yet.
 			if f.State == StateOpen && f.spare(comp) <= 0 {

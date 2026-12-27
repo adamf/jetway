@@ -665,6 +665,13 @@ type Station struct {
 	// frequent flyer status among the factors that a carrier's boarding
 	// priority rules may use, with the time of check-in and the fare.
 	Priority func(f *Flight, p *Passenger) int
+	// OtherCabins is the cabins that take a passenger whose booked cabin
+	// has no seat, in the order in which the airport tries them. Nil is
+	// cabin.Others: each cabin in front, the nearest first, and then
+	// each cabin behind. A carrier that moves no passenger down gives
+	// the cabins in front alone, and a carrier that moves no passenger
+	// gives none.
+	OtherCabins func(f *Flight, p *Passenger) []string
 
 	mu      sync.Mutex
 	flights map[Key]*Flight
