@@ -910,6 +910,173 @@ package writes item 19 as a field of its own, with a hyphen, and reads
 both forms. The manual was read in a text copy of it, and not on a web
 page.
 
+## Recovery of a disrupted day (`pkg/recovery`)
+
+`recovery.Solve` takes the state of 1 carrier's day as a `Problem` and
+gives a `Plan` for the rest of it. The problem has the flights that have
+not landed, the aircraft, the crews, the passengers as parties with their
+whole trips, what each airport cannot take, and the costs. The plan has
+the time, the aircraft and the crew of each flight, the flights that do
+not fly, the moves, the parties whose trips change, and the cost of the
+day line by line. The package has no data of an airline: each time, seat,
+limit and cost is an input. It uses the standard library and `pkg/crew`.
+
+The moves are those of an operations desk: a flight that waits, a
+cancelled flight, 2 aircraft that take each other's flights (also of 2
+types, when the caller says the type may stand in), a ferry, a spare
+aircraft, a flight that another crew takes, a reserve crew, a crew that
+rides a flight to another airport, and each party on the flights that are
+left. A move has its cost in the plan, the amount by which the day's cost
+fell with the step that has it, what that step changed in words, and the
+passengers of its flight with those of them who connect.
+
+### The method
+
+- **What it optimises.** The sum of the lines of `Bill`: the delay of the
+  flights, the cancelled flights, the passengers by the minutes and the
+  hours that their trips end late, the missed connections, the passengers
+  who are moved, those with no seat today and their fares, the ferries,
+  the spares, the swaps, the reserves, the positioned crews, and the
+  aircraft and the crews that end the day out of place.
+- **The simulation.** A plan is a set of decisions. The simulation flies
+  the flights in the order of their times. A flight leaves when its
+  aircraft and its crew are at its airport, when the airports take it and
+  when the crew may fly it. A flight whose aircraft or crew is at another
+  airport does not fly. A party that loses a flight, misses a connection
+  or has no seat in a smaller cabin goes on the earliest 1 or 2 flights
+  with seats, the highest fare by passenger first.
+- **The descent.** For each flight in trouble the search builds the moves
+  of a desk, has the cost of the day after each from the simulation, and
+  makes the move that lowers the cost most.
+- **The look-ahead.** The search makes each move that does not lower the
+  cost alone, descends among the flights that the move touched, and keeps
+  the 2 together when the day then costs less.
+- **A limit of time** stops the search, and the plan is the best that was
+  found. The search draws no random number.
+
+The search is not a method of the papers below. It has their moves and
+their costs, and it needs no solver of linear programs.
+
+### What it does not consider
+
+- A party is not divided, and it is carried on from the airport where its
+  trip broke, on 1 or 2 flights of the carrier. No other carrier's flight
+  is in the problem.
+- An aircraft and a crew fly their flights in the order of the flights'
+  times. A flight that the plan holds flies at the place of its new time.
+- A ferry has pilots of its own, in its cost. A crew that rides a flight
+  takes no seat.
+- A rate of an airport gives its places in the order of the flights'
+  times.
+- The times have no uncertainty. The day after is in the plan as the cost
+  of an aircraft or a crew that ends the day out of place.
+- A passenger whose next flight is cancelled does not miss a connection.
+  With a low cost of a cancelled flight, a plan cancels that flight and
+  does not pay for the missed connections.
+
+### How far from the best plan
+
+The search proves nothing about its plan. 3 measures are in the tests.
+
+**Every plan of small days** (`TestTheSearchAgainstEveryPlanOfSmallDays`).
+A day has 3 airports, 4 or 5 flights, 2 or 3 aircraft, parties that
+connect, and 2 things that break it. The test tries every plan of the day:
+each flight cancelled, or with each aircraft, each crew, its own time or 1
+or 2 hours later, and a ferry or none. `RECOVERY_DAYS=100` gave these
+figures on 26 December 2026.
+
+| The days | Plans tried | A move lowers the cost | The search has the best plan | Over the best plan, as a mean | At the most | The descent alone has it |
+| --- | --- | --- | --- | --- | --- | --- |
+| 100 days of 3 aircraft | 5,500,000 | 50 days | 93 days | 0.72% | 34.4% | 82 days |
+| 100 days with ferries | 6,311,981 | 64 days | 95 days | 0.97% | 46.9% | 82 days |
+| 100 days with crews | 13,032,100 | 42 days | 88 days | 2.83% | 106.3% | 78 days |
+
+On 24 of the 300 days the search does not have the best plan, and on 1
+day its plan costs 2 times the best. The days with crews are the weakest.
+The test of the package tries 12 days of each kind and holds the counts
+of those days.
+
+**A bound.** `Plan.Bound` is the cost that the airports and the slots
+force with every aircraft and every crew where it is needed. No plan
+costs less. It has no aircraft, no crew and no seat in it, so the
+distance from a plan to it is large on a day that has few aircraft.
+
+**A published example** (`published_test.go`). P. He, "Time-band network
+model and binary tree algorithm for multimodal irregular flight recovery",
+Scientific Reports 14, 5242 (2024), has 3 aircraft and 12 flights, with
+each time and each cost on its page. With 1 aircraft out of the day the
+page's plan costs 99,430 dollars. The simulation gives the page's plan
+that cost. The search has a plan of 75,700 dollars that the page does not
+have: the third aircraft flies 1 of the flights, and 1 flight is
+cancelled in place of 2. With no end of the day a plan of 38,000 dollars
+exists, which was worked by hand, and the search does not find it: it
+needs 5 flights held one after the other, and each hold alone makes the
+day worse. With an airport closed for 3 hours the page's plan costs 7,400
+dollars and is the day with no move. The search has a plan of 6,600
+dollars with a change of aircraft. The page says its model has a curfew
+and gives no hour of it.
+
+### The time
+
+`TestTheTimeByTheSizeOfTheCarrier` solves a day of a carrier with hubs:
+each aircraft flies 3 or 4 round trips, 1 hub is closed for 3 hours, 1
+aircraft in 20 comes late, and 1 passenger in 4 connects. The figures are
+of 26 December 2026 on a laptop with 4 threads for the process, while
+other work had the machine at a load of 40 or more.
+
+| Flights | Aircraft | Crews | Parties | The day with no move | The descent alone | A limit of 10 s | A limit of 60 s | The bound |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 300 | 43 | 87 | 5,322 | 3,006,768 | 2,064,840 in 0.6 s | 2,013,722 | 2,013,722, and the search ends by itself in 16.7 s | 244,650 |
+| 2,000 | 285 | 571 | 35,580 | 17,656,130 | 11,246,568 in 13.2 s | 11,246,568 | 10,738,304 | 1,173,900 |
+| 5,000 | 722 | 1,450 | 89,060 | 39,156,436 | 23,890,220 in 26.9 s | 23,953,106 | 23,275,744 | 2,377,700 |
+
+The costs are in the unit of the test's own day. With 5,000 flights a
+limit of 10 seconds stops the descent before its end, and the plan is
+0.3% above the plan of the whole descent. The 50 seconds more of a limit
+of 60 seconds lower the cost by 2.8%. The distance to the bound is large
+on each day: the bound has no aircraft in it, and 1 aircraft in 20 comes
+late.
+
+A desk gives the solver a limit. The descent is the plan of a few seconds,
+and the look-ahead uses the rest of the limit.
+
+### What was read
+
+Each page was read through a tool that gives an extract of the page. No
+file was downloaded.
+
+| What | Read on | What was taken |
+| --- | --- | --- |
+| The ROADEF Challenge 2009, "Disruption management for commercial aviation", subject of Amadeus: aircraft and passengers are re-assigned together, and the order aircraft, crew, passengers is called flawed | roadef.org/challenge/2009/en/sujet.php | The 3 resources in 1 plan |
+| Its rules: only a departure is delayed and the time in the air is fixed, an airport has a capacity for each window of 1 hour, a passenger needs 30 minutes to connect, the delay of a passenger is measured at arrival | roadef.org/challenge/2009/en/faq.php | Fixed block times, the rate of an hour, the passenger's delay at the end of the trip |
+| Its limit of 10 minutes for a solver, and its final scores | roadef.org/challenge/2009/en/reponse.php and resultats.php | The limit of time as an input |
+| A review of airline disruption management: the winning method of the challenge has the phases construction, repair and improvement, and the crew recovery of Lettovsky, Johnson and Nemhauser works a window of 8 hours and 121 crews | engineering.org.cn/engi/EN/10.1016/j.eng.2020.08.021 | A search that keeps a plan that can be flown at each step. The page has a note of a retraction in its history, which was not checked |
+| Arguello, Bard and Yu 1997, a greedy randomised search for aircraft routing: its moves are the cancelled circuit, the route that takes flights of another, and the exchange of the ends of 2 routes | patents.google.com/patent/US6314361 and ideas.repec.org/a/spr/jcomop/v1y1997i3d10.1023_a1009772208981.html | The round trip that is cancelled or given, and the 2 aircraft that take each other's later flights |
+| Thengvall, Bard and Yu 2000: a plan near the original routings | search.isc.ac/inventory/10/7697.htm | The cost of a swap |
+| Bratu and Barnhart 2006: the delay and the disruption of the passengers in the objective | iaorifors.com/paper/58034 | The parties with their trips in the cost |
+| Jarrah and others 1993: 2 network models, for delays and for cancellations | ideas.repec.org/a/inm/ortrsc/v27y1993i3p266-280.html | Nothing: a network flow needs a solver, and delays and cancellations are in 1 plan here |
+| Recent studies: 440 to 800 flights in 20 to 30 minutes with exact methods, and a plan "within at most a few minutes" for a control centre | arxiv.org/html/2505.04274v1 and the review above | The sizes and the times to hold the solver against |
+| P. He 2024, the example of 3 aircraft | pmc.ncbi.nlm.nih.gov/articles/PMC10912574/ | The 2 cases of the tests |
+
+The subject of the challenge with its weights, and the papers of the
+finalists, are files that were not opened. The costs of a delay and of a
+cancelled flight of the EUROCONTROL standard inputs
+(ansperformance.eu/economics/cba/standard-inputs) were read and are not
+in the package, which has no cost of its own.
+
+### What is not built
+
+- A proof of the best plan, or a bound that has the aircraft in it.
+- Flights of other carriers for the passengers, and a party that is
+  divided between 2 flights.
+- A new flight that the plan creates, a change of a flight's route, and a
+  flight that is flown faster.
+- The cumulative limits of a crew over days. `recovery.Rules` checks 1
+  duty against the tables of `pkg/crew`.
+- Maintenance as work that the plan moves. An aircraft has a station
+  where it must end the day and a minute after which it does not fly.
+- Days after the first. The plan is of 1 day.
+
 ## UN/EDIFACT (`pkg/edifact`)
 
 `pkg/edifact` implements ISO 9735 syntax. This layer is exact. It is the most
