@@ -5,6 +5,35 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
+## v0.1.134 — A solver for a carrier's disrupted day: the aircraft, the crews and the passengers in 1 plan
+- `pkg/recovery` is new. `recovery.Solve` takes the state of 1 carrier's
+  day as a `Problem`: the flights that have not landed, the aircraft with
+  where each is and what it may not fly, the crews with their duties so
+  far, the passengers as parties with their whole trips, what each airport
+  cannot take, and the costs. It gives a `Plan` for the rest of the day.
+  The package has no data of an airline and needs no solver of linear
+  programs: it uses the standard library and `pkg/crew`.
+- The plan is made of the moves of an operations desk: a flight that
+  waits, a cancelled flight, 2 aircraft that take each other's flights
+  (also of 2 types, with the passengers that a smaller cabin leaves), a
+  ferry, a spare, a flight that another crew takes, a reserve, a crew
+  that rides a flight, and each party on the flights that are left. Each
+  move has its cost, the amount that its step saved, what the step
+  changed, and the passengers of its flight with those who connect.
+- The method is a local search with a look-ahead of 2 moves over an exact
+  simulation of the day. A limit of time gives the best plan that was
+  found. `Plan.Bound` is a cost that no plan can be under, and
+  `Plan.Before` is the day with no move. `recovery.Evaluate` counts a day
+  and solves nothing.
+- A caller gives the legality of a crew as a function. `recovery.Limits`
+  makes one from 3 numbers, and `recovery.Rules` from the tables of
+  `pkg/crew`, with 14 CFR Part 117 as shipped there. `Problem.FixedCrews`
+  is for a carrier whose desk moves no crew.
+- The tests hold the solver against days worked by hand, against every
+  plan of small days, and against a published example of 3 aircraft and 12
+  flights. `docs/protocols.md` has the method, what it does not consider,
+  the figures against every plan, the time by the size of the carrier,
+  each page that was read, and what is not built.
 ## v0.1.133 — The loadsheet does not weigh a bag that the hold did not report
 - `pkg/dcs` weighed each checked bag of a boarded passenger at the close
   of a flight, also a bag that the same closure listed as not loaded

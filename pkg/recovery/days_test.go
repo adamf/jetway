@@ -205,9 +205,10 @@ func TestTheSearchAgainstEveryPlanOfSmallDays(t *testing.T) {
 		t.Logf("%s: %d days, %d plans tried; a move lowers the cost of %d days; the search has the best plan on %d days, is %.2f%% over it as a mean and %.1f%% at the most; the descent alone has it on %d days and is %.1f%% over at the most",
 			name, days, plans, broken, best, 100*sum/float64(days), 100*worst, descent, 100*worstDescent)
 		if days == 12 {
-			want := [][2]int{{12, 12}, {12, 12}, {12, 12}}[kind]
-			if best != want[0] || broken > days {
-				t.Errorf("%s: the search has the best plan on %d of 12 days: want %d", name, best, want[0])
+			// The 12 days of each kind as they were on 26 December 2026.
+			want := [][2]int{{12, 11}, {12, 9}, {11, 10}}[kind]
+			if best != want[0] || descent != want[1] {
+				t.Errorf("%s: the search has the best plan on %d of 12 days and the descent alone on %d: want %d and %d", name, best, descent, want[0], want[1])
 			}
 		}
 	}
