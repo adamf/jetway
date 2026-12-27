@@ -140,6 +140,12 @@ type Bag struct {
 	Loaded bool `json:"loaded,omitempty"`
 	// Offloaded marks a bag pulled because its passenger did not fly.
 	Offloaded bool `json:"offloaded,omitempty"`
+	// Short marks a bag that did not fly with its passenger: the passenger
+	// boarded, and the hold had not reported the bag when the door closed.
+	// The load does not weigh it, and it follows as a rush bag. CloseFlight
+	// sets it, when the caller says that the report of the hold is complete
+	// (CloseOptions.HoldReported).
+	Short bool `json:"short,omitempty"`
 	// Position is where load planning put it: a compartment or a ULD.
 	Position string `json:"position,omitempty"`
 }
@@ -420,7 +426,7 @@ func (f *Flight) Counts() Counts {
 		}
 		if p.Flying() {
 			for _, b := range p.Bags {
-				if !b.Offloaded {
+				if !b.Offloaded && !b.Short {
 					c.Bags++
 					c.BagKilos += b.Weight
 				}
@@ -1283,6 +1289,17 @@ func (s *Station) ApplyBagReport(ctx context.Context, m *baggage.Message) (*Flig
 		return nil, nil, err
 	}
 	return f.snapshot(), unknown, nil
+}
+
+// markShort marks the bag with a tag as short-shipped.
+func (f *Flight) markShort(tag string) {
+	for _, p := range f.Passengers {
+		for i := range p.Bags {
+			if p.Bags[i].Tag == tag {
+				p.Bags[i].Short = true
+			}
+		}
+	}
 }
 
 func (f *Flight) markLoaded(tag string) bool {

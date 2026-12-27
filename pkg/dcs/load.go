@@ -283,6 +283,8 @@ type Load struct {
 }
 
 // Plan computes the load for a flight's boarded passengers and their bags.
+// A bag that was offloaded, and a bag that is marked short-shipped, is not
+// in the load.
 //
 // Passengers weigh by zone from their seats. Bags are distributed across the
 // holds to bring the take-off centre of gravity towards the middle of the
@@ -326,7 +328,8 @@ func (t *AircraftType) Plan(f *Flight, w StandardWeights, fuel FuelPlan, cargo, 
 		l.PaxWeight += pw
 		moment += float64(pw) * (t.zoneArm(rowOf(p.Seat)) - t.RefArm)
 		for _, b := range p.Bags {
-			if b.Offloaded {
+			// A bag that came off, and a bag that the hold never had.
+			if b.Offloaded || b.Short {
 				continue
 			}
 			bags = append(bags, bagRef{w: b.Weight, dest: p.Dest, comp: p.Compartment})

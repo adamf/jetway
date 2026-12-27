@@ -5,6 +5,23 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
+## v0.1.133 — The loadsheet does not weigh a bag that the hold did not report
+- `pkg/dcs` weighed each checked bag of a boarded passenger at the close
+  of a flight, also a bag that the same closure listed as not loaded
+  (`Reconciliation.NotLoaded`). The loadsheet, the load message and the
+  counts then had a bag that was not on the aircraft. Found by wholesky:
+  a flight that left bags behind for weight had them on its loadsheet.
+- `CloseOptions.HoldReported` is new. With it the caller says that the
+  report of the hold is complete: the sortation system reported each bag
+  that was loaded, and the station has each report
+  (`Station.ApplyBagReport`). A boarded passenger's bag with no report is
+  then marked `Bag.Short`. It is not in the load (`AircraftType.Plan`),
+  not in the LDM and the loadsheet, and not in `Flight.Counts`.
+- Without the option a close is as before, also when a part of the report
+  has come. The load weighs each checked bag of a boarded passenger: a
+  load that is too heavy on paper is the safe mistake, and a report that
+  is not complete must not make the aircraft lighter on paper than it is.
+
 ## v0.1.132 — The fuel plan of a flight under a set of rules, and item 19 of the flight plan
 - `pkg/dispatch` is new. `dispatch.Build` works out the fuel that a flight
   must carry, part by part: taxi, trip, contingency, alternate, final

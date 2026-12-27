@@ -496,6 +496,15 @@ type CloseOptions struct {
 	// unaccompanied bags are marked offloaded, as the load must not count
 	// them.
 	RequireReconciled bool `json:"require_reconciled,omitempty"`
+	// HoldReported says the report of the hold is complete: the sortation
+	// system has reported each bag that was loaded, and the station has
+	// each report (ApplyBagReport). A boarded passenger's bag with no
+	// report is then not on the aircraft: it is marked Short, and the load
+	// does not weigh it. Without the option the load weighs each checked
+	// bag of a boarded passenger, also when a part of the report has come.
+	// A report that is not complete must not make the aircraft lighter on
+	// paper than it is.
+	HoldReported bool `json:"hold_reported,omitempty"`
 	// Force closes a flight whose check-in is still open, closing check-in
 	// first. Boarding is not implied: accepted passengers who have not
 	// boarded are offloaded, which is what closing the door means.
@@ -559,7 +568,9 @@ type Reconciliation struct {
 	// must come off before the door closes.
 	Unaccompanied []BagRef `json:"unaccompanied,omitempty"`
 	// NotLoaded are boarded passengers' bags the hold never reported:
-	// short-shipped, to follow as rush bags.
+	// short-shipped, to follow as rush bags. When the caller says that
+	// the report of the hold is complete, each is marked Bag.Short and is
+	// not in the load (CloseOptions.HoldReported).
 	NotLoaded []BagRef `json:"not_loaded,omitempty"`
 }
 
@@ -675,6 +686,16 @@ func (s *Station) CloseFlight(ctx context.Context, k Key, opts CloseOptions) (*C
 				p.Bags[i].Loaded = false
 				p.Bags[i].Offloaded = true
 			}
+		}
+	}
+	// A boarded passenger's bag that the hold did not report is not on
+	// the aircraft, when the caller says that the report of the hold is
+	// complete. The load does not weigh it. Without that word each checked
+	// bag is weighed: a load that is too heavy on paper is the safe
+	// mistake.
+	if opts.HoldReported {
+		for _, ref := range rec.NotLoaded {
+			f.markShort(ref.Tag)
 		}
 	}
 	cl.Reconciliation = rec
