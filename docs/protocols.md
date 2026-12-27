@@ -790,6 +790,60 @@ none. Delta's own element for the customer's acceptance is 1 airline's
 rule. A queue has no agency of its own: a node that serves several
 agencies lists the tasks of a record by the record.
 
+## Cabins (`pkg/cabin`, `pkg/dcs`, `pkg/inventory`)
+
+An aircraft has up to 4 cabins, and each has a 1 letter code: `F` for
+first, `C` for business, `W` for premium economy and `Y` for the main
+cabin. A configuration, a seat map and a load message list them from the
+front: `F8C52W28Y216`.
+
+- **The codes.** No page of IATA or of ATPCO with the codes was read:
+  the standards are sold. Wikipedia's article "Fare basis code" has W as
+  "full-fare" premium economy, and its article "Premium economy" says
+  that "W is the most common code". Both sentences have no source there.
+  ch-aviation's help page names the cabin "Premium Economy (W)".
+- **The classes of a cabin.** A booking class belongs to 1 cabin, and
+  the letters differ from one carrier to the next. British Airways sells
+  premium economy in W, E and T, Delta in P, A and G, and United in O, A
+  and R (pages of thepointsguy.com and of pro.delta.com). `cabin.Table`
+  is a carrier's table of classes by cabin. `cabin.Standard` is the
+  table of a carrier that files none: R, P, F and A in first, J, C, D, I
+  and Z in business, W in premium economy, and each other letter in the
+  main cabin. `Table.With` makes a carrier's own. An inventory takes one
+  in `Inventory.Classes`, and a seat map in `CabinLayout.Classes`. How a
+  carrier files its table with ATPCO was not read and is not built.
+- **A cabin that the aircraft has not.** A class of such a cabin sells
+  from the nearest cabin behind it, and then from the nearest in front
+  (`cabin.Seats`). A passenger of first on an aircraft with business and
+  the main cabin sits in business. A passenger of premium economy there
+  sits in the main cabin.
+- **A cabin with no seat left.** When check-in closes, a passenger who
+  waits for a seat with a claim to one takes a seat of the nearest cabin
+  in front that has one, and of a cabin behind only when none in front
+  has one (`cabin.Others`). `Station.OtherCabins` gives a carrier
+  another order: the cabins in front alone, or none. The order among the
+  passengers who wait is `Station.Priority`, and then the longest wait.
+  14 CFR 250.3(b) lists the factors that a carrier may use for its
+  boarding priority. It names no order.
+- **The record of a move.** A passenger who sits in another cabin than
+  the booked one keeps the booked cabin in `UpgradedFrom` or in
+  `DowngradedFrom`, with the cause in `Moved`: `paid`, `standing`,
+  `oversold`, `equipment` or `agent`. `Station.UpgradeFor` moves an
+  accepted passenger with a cause. A smaller aircraft that takes a
+  flight seats each passenger by the same rules (`ChangeEquipment`).
+  `Tally` counts, for each booked cabin, the passengers who flew in a
+  cabin in front (`Up`) and behind (`Down`).
+- **What is owed.** The package pays nothing. A passenger who is seated
+  in a lower cabin is owed a part of the fare under Article 10 of
+  Regulation (EC) No 261/2004 and under 14 CFR 250.6(c). The caller
+  reads `DowngradedFrom` and pays.
+- **Not built.** The final sales message does not say that a passenger
+  flew in another cabin: the published list of its categories that was
+  read has none for it. A booking that is upgraded before the day is a
+  booking in a class of the other cabin, and no message of this package
+  says that it was an upgrade. No electronic miscellaneous document is
+  issued for the price of an upgrade.
+
 ## Deferred defects (`pkg/mel`)
 
 An aircraft can fly with some items of its equipment inoperative. The

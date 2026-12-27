@@ -5,6 +5,51 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
+## v0.1.135 — An aircraft has up to 4 cabins, and a passenger with no seat moves up before down
+- `pkg/pnl`: `BuildParts` begins the next part for an item that does not
+  fit the room of a part with names in it. Before, the part took the
+  first item that it looked at, however long: a family with ticket and
+  frequent flyer numbers at the end of a part made a part of more than
+  60 lines, which the network refuses.
+- `pkg/pnr`: `Divide` divides the price of a record with its passengers.
+  Before, the record of the passengers who moved had no price, and the
+  record of those who stayed kept the price of the whole party. Each
+  record now has the share of its own passengers, and the 2 shares sum
+  to the price that was divided. A price with no share by passenger is
+  divided by the count of passengers.
+- `pkg/cabin` is new. It has the codes of the 4 cabins (F, C, W for
+  premium economy, and Y), their order from the front, and
+  `cabin.Table`: a carrier's table of booking classes by cabin.
+  `cabin.Standard` is the table of a carrier that files none, and
+  `Table.With` makes a carrier's own. `cabin.Seats` is the cabin that
+  seats a passenger on an aircraft that has not the booked cabin: the
+  nearest cabin behind it, and then the nearest in front. `cabin.Others`
+  is the order in which an airport tries the other cabins for a
+  passenger whose own has no seat.
+- `pkg/dcs`: a seat map, a configuration and a load message have premium
+  economy between business and the main cabin. `CabinLayout.Classes` is
+  the carrier's table of classes.
+- `pkg/dcs`: a passenger who waits for a seat when check-in closes takes
+  a seat of the nearest cabin in front, and of a cabin behind only when
+  none in front has one. Before, the other cabins were tried from the
+  front of the aircraft: a passenger of the main cabin was tried in
+  first before business. `Station.OtherCabins` gives a carrier another
+  order.
+- `pkg/dcs`: the record of a passenger keeps the booked cabin when the
+  passenger sits in another: `UpgradedFrom` or the new `DowngradedFrom`,
+  with the cause in `Moved`. `Station.UpgradeFor` is `Upgrade` with a
+  cause. `Passenger.Booked` is the booked cabin. `Tally` has `Up` and
+  `Down`.
+- `pkg/dcs`: `ChangeEquipment` seats a passenger of a cabin that the new
+  aircraft has not in the nearest cabin behind it, and records the move.
+  Before, the record kept the old cabin's code when the seat was in
+  another cabin.
+- `pkg/inventory`: `Inventory.Classes` is the carrier's table of classes,
+  and `CompartmentIn` is `CompartmentFor` by a table. A departure lists
+  its cabins from the front with premium economy.
+- `docs/protocols.md` has the pages that were read, under "Cabins", and
+  what is not built.
+
 ## v0.1.134 — A solver for a carrier's disrupted day: the aircraft, the crews and the passengers in 1 plan
 - `pkg/recovery` is new. `recovery.Solve` takes the state of 1 carrier's
   day as a `Problem`: the flights that have not landed, the aircraft with
