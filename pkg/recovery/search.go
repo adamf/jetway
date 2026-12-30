@@ -115,6 +115,7 @@ func (s *search) counts() Counts {
 	c := s.base.cnt
 	p := s.pax.cnt
 	c.NoSeat, c.Missed, c.Moved, c.PaxDelayMin = p.NoSeat, p.Missed, p.Moved, p.PaxDelayMin
+	c.Passengers, c.Kept = s.m.pax, p.Kept
 	return c
 }
 
@@ -870,6 +871,7 @@ func (s *search) plan() *Plan {
 	pl.Cost = b.bill
 	pl.Cost.add(s.pax.bill)
 	pl.Count = s.counts()
+	pl.Out, pl.OutPassengers = m.out, m.outPax
 	last := make([]int32, len(m.fl))
 	for f := range last {
 		last[f] = -1

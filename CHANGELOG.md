@@ -5,6 +5,25 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
+## v0.1.137 — A store gives the book of a day in 1 read, and a recovery plan counts each passenger of its problem
+- `pkg/store`: `DayReader` is new. `PNRsOnDate` calls a function for each
+  live record that holds a segment of a carrier on a wire date. It has no
+  limit, and it gives each record of the day or an error. A record is in
+  the day when `FindPNRsByFlight` gives it for a flight of the carrier on
+  the date: the 2 calls decide with the same functions. `Mem`, `Postgres`
+  and `Split` have it. Before, a caller that needed the passengers of a
+  carrier's day asked for each flight, 4,000 calls for a large carrier,
+  and a call that failed lost the passengers of its flight.
+- `pkg/recovery`: `Counts.Passengers` is the passengers of the day, and
+  `Counts.Kept` those who fly the flights that they had. Each passenger is
+  kept, moved or has no seat: `Passengers` is the sum of `Kept`, `Moved`
+  and `NoSeat`, also when the limit of time stops the search. `Plan.Out`
+  and `Plan.OutPassengers` are the parties of the problem that the day
+  does not have, and their passengers: a party with no flight in the
+  problem, or with no passenger. Before, the plan had no count of them,
+  and a caller could not tell a party that was kept from a party that was
+  not in the plan.
+
 ## v0.1.136 — A book in Postgres prunes by the caller's policy, and a daily partition is a day of UTC
 - `pkg/store`: `Postgres` implements `Pruner`. `PruneRecords` asks the
   caller's policy about each record of 1 system, and each record that

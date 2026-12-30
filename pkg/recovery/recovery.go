@@ -404,6 +404,12 @@ type Counts struct {
 	// on other flights than they had, and PaxDelayMin the minutes by
 	// which the passengers who arrive are late.
 	NoSeat, Missed, Moved, PaxDelayMin int
+	// Passengers is the passengers of the parties that the day has, and
+	// Kept those who fly the flights that they had. Each passenger is
+	// kept, moved or has no seat: Passengers is the sum of Kept, Moved and
+	// NoSeat. A passenger who misses a connection is in Missed, and also
+	// in Moved or in NoSeat.
+	Passengers, Kept int
 	// Ferries, Spares, Reserves and Rides are the ferry flights, the
 	// spare aircraft and the reserve crews that are used, and the crews
 	// that ride a flight. AircraftOut and CrewOut are those that end the
@@ -488,6 +494,12 @@ type Plan struct {
 	Moves   []Move
 	// Parties is the parties whose trips change or cost something.
 	Parties []PartyPlan
+	// Out is the parties of the problem that the day does not have, and
+	// OutPassengers their passengers: a party with no flight in the
+	// problem, or with no passenger. No cost and no count of the plan has
+	// them. The passengers of the problem are Count.Passengers and
+	// OutPassengers.
+	Out, OutPassengers int
 	// Cost and Count are the day under the plan. Before and BeforeCount
 	// are the day with no move: each flight waits for its aircraft and
 	// its crew, and does not fly when they do not come.

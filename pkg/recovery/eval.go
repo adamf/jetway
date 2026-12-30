@@ -72,14 +72,17 @@ type model struct {
 	caps    [][]int32
 	ncab    []int32
 	parties []partyM
-	on      [][]int32
-	rank    []int32
-	byFrom  [][]int32
-	byTo    [][]int32
-	byPair  map[uint64][]int32
-	all     []int32
-	blocks  map[uint64]int32
-	crews   bool
+	// pax is the passengers of parties. out and outPax are the parties of
+	// the problem that are not in parties, and their passengers.
+	pax, out, outPax int
+	on               [][]int32
+	rank             []int32
+	byFrom           [][]int32
+	byTo             [][]int32
+	byPair           map[uint64][]int32
+	all              []int32
+	blocks           map[uint64]int32
+	crews            bool
 	// The state of the simulation.
 	sLoc, sArr, cLoc, cArr []int32
 	sFlown, cFlown         []bool
@@ -270,8 +273,11 @@ func build(p *Problem) *model {
 			}
 		}
 		if len(pm.legs) == 0 || pm.n <= 0 {
+			m.out++
+			m.outPax += max(pt.Count, 0)
 			continue
 		}
+		m.pax += pt.Count
 		last := &m.fl[pm.legs[len(pm.legs)-1]]
 		pm.dest, pm.sched = last.to, last.arr
 		n := int32(len(m.parties))
@@ -890,6 +896,7 @@ func (m *model) flow(o *outcome, list []int32, use []int32, check []int32, rec *
 		bill.PaxDelay += mins
 		bill.PaxLate += steps
 		cnt.PaxDelayMin += int(pm.n) * int(late)
+		cnt.Kept += int(pm.n)
 		if rec != nil {
 			rec.path[pi], rec.cost[pi], rec.arr[pi], rec.brk[pi], rec.at[pi], rec.miss[pi], rec.bump[pi] = pm.legs, mins+steps, o.arr[last], int16(b), -1, false, false
 			rec.blame[last] += mins + steps
