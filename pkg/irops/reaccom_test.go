@@ -38,7 +38,8 @@ type leg struct {
 	carrier, flight, class, board, off, dep, arr string
 }
 
-// book sells a party an itinerary on the airline's own node, on 16DEC.
+// book sells a party an itinerary on the airline's own node, on the day
+// that soon names.
 func book(t *testing.T, gw *gateway.Gateway, surname string, seats int, legs ...leg) string {
 	t.Helper()
 	req := &gateway.BookingRequest{Agent: "web", Channel: "direct"}
@@ -46,7 +47,7 @@ func book(t *testing.T, gw *gateway.Gateway, surname string, seats int, legs ...
 		req.Passengers = append(req.Passengers, gateway.BookingPassenger{Surname: surname, Given: string(rune('A' + i)), Title: "MS"})
 	}
 	for _, l := range legs {
-		req.Segments = append(req.Segments, gateway.BookingSegment{Carrier: l.carrier, FlightNum: l.flight, Class: l.class, Date: "16DEC",
+		req.Segments = append(req.Segments, gateway.BookingSegment{Carrier: l.carrier, FlightNum: l.flight, Class: l.class, Date: soon,
 			Board: l.board, Off: l.off, Seats: seats, DepartTime: l.dep, ArriveTime: l.arr})
 	}
 	res, err := gw.Book(context.Background(), req)
@@ -102,7 +103,7 @@ func quiet() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)
 func TestTheAirlineMovesTheBookingsInItsOwnBook(t *testing.T) {
 	ctx := context.Background()
 	gw, q, inv := airline(t, "BA", "LHRRMBA", map[string]int{"0117": 9, "0175": 3, "0179": 9})
-	day := depart(t, "16DEC")
+	day := depart(t, soon)
 	dead := leg{"BA", "0117", "Y", "LHR", "JFK", "0900", "1200"}
 	first := book(t, gw, "FIRST", 2, dead)
 	time.Sleep(2 * time.Millisecond)
@@ -159,7 +160,7 @@ func TestTheAirlineMovesTheBookingsInItsOwnBook(t *testing.T) {
 func TestARoutingIsHeldWholeOrNotAtAll(t *testing.T) {
 	ctx := context.Background()
 	gw, q, inv := airline(t, "BA", "LHRRMBA", map[string]int{"0117": 9, "0830": 5, "0101": 1, "0179": 9})
-	day := depart(t, "16DEC")
+	day := depart(t, soon)
 	book(t, gw, "EARLIER", 1, leg{"BA", "0101", "Y", "DUB", "JFK", "1500", "1800"})
 	loc := book(t, gw, "STRANDED", 1, leg{"BA", "0117", "Y", "LHR", "JFK", "0900", "1200"})
 	e := &Engine{Gateway: gw, Store: gw.Store, Queues: q, By: "reaccom", ReplyTimeout: time.Second, Log: quiet(),
@@ -208,7 +209,7 @@ func TestARoutingIsHeldWholeOrNotAtAll(t *testing.T) {
 // it is held, and it is not sold a second time.
 func TestTheRestOfTheTripIsRerouted(t *testing.T) {
 	ctx := context.Background()
-	day := depart(t, "16DEC")
+	day := depart(t, soon)
 	trip := []leg{{"BA", "0117", "Y", "LHR", "JFK", "0900", "1200"}, {"BA", "1501", "Y", "JFK", "BOS", "1300", "1410"}}
 	check := func(tr Trip) {
 		if tr.Board != "LHR" || tr.Off != "BOS" || len(tr.Held) != 2 || tr.Dead.FlightNum != "0117" || tr.Seats != 2 {
@@ -339,7 +340,7 @@ func TestTheLastSeatAndThePassengerLeftBehind(t *testing.T) {
 		_, err := gw.Ingest(ctx, "AA", raw)
 		return err
 	})
-	day := depart(t, "16DEC")
+	day := depart(t, soon)
 	economy := book(t, gw, "ECONOMY", 1, leg{"BA", "0117", "Y", "LHR", "JFK", "0900", "1200"})
 	time.Sleep(2 * time.Millisecond)
 	business := book(t, gw, "BUSINESS", 1, leg{"BA", "0117", "J", "LHR", "JFK", "0900", "1200"})
@@ -408,7 +409,7 @@ func TestTheLastSeatAndThePassengerLeftBehind(t *testing.T) {
 func TestTheAirlineLeavesAnotherSystemsBooking(t *testing.T) {
 	ctx := context.Background()
 	gw, q, inv := airline(t, "BA", "LHRRMBA", map[string]int{"0117": 9, "0175": 9})
-	day := depart(t, "16DEC")
+	day := depart(t, soon)
 	own := book(t, gw, "OWN", 1, leg{"BA", "0117", "Y", "LHR", "JFK", "0900", "1200"})
 	theirs := book(t, gw, "THEIRS", 1, leg{"BA", "0117", "Y", "LHR", "JFK", "0900", "1200"})
 	e := &Engine{Gateway: gw, Store: gw.Store, Queues: q, By: "reaccom", ReplyTimeout: time.Second, Log: quiet(),
@@ -441,7 +442,7 @@ func TestTheNewFlightsOfAnAgentsBookingAreTheAgentsToAccept(t *testing.T) {
 	ctx := context.Background()
 	gw, q, inv := airline(t, "BA", "LHRRMBA", map[string]int{"0117": 9, "0175": 9})
 	gw.Queues = q
-	day := depart(t, "16DEC")
+	day := depart(t, soon)
 	dead := leg{"BA", "0117", "Y", "LHR", "JFK", "0900", "1200"}
 	agents := book(t, gw, "AGENTS", 1, dead)
 	time.Sleep(2 * time.Millisecond)
@@ -484,7 +485,7 @@ func TestTheFirstEngineLeavesAnAgentsNewFlightForTheAgent(t *testing.T) {
 	ctx := context.Background()
 	gw, q, _ := airline(t, "BA", "LHRRMBA", map[string]int{"0117": 9, "0175": 9})
 	gw.Queues = q
-	day := depart(t, "16DEC")
+	day := depart(t, soon)
 	agents := book(t, gw, "AGENTS", 1, leg{"BA", "0117", "Y", "LHR", "JFK", "0900", "1200"})
 	rec, err := gw.Store.GetPNR(ctx, agents)
 	if err != nil {

@@ -36,11 +36,11 @@ func held(t *testing.T, st store.Store, locator string) []pnr.Segment {
 func TestAPassengerWhoIsMovedKeepsTheBrand(t *testing.T) {
 	ctx := context.Background()
 	gw, q, _ := airline(t, "BA", "LHRRMBA", map[string]int{"0117": 9, "0175": 9})
-	day := depart(t, "16DEC")
+	day := depart(t, soon)
 	sell := func(surname, brand string) string {
 		res, err := gw.Book(ctx, &gateway.BookingRequest{Agent: "web", Channel: "direct",
 			Passengers: []gateway.BookingPassenger{{Surname: surname, Given: "A", Title: "MS"}},
-			Segments: []gateway.BookingSegment{{Carrier: "BA", FlightNum: "0117", Class: "Y", Brand: brand, Date: "16DEC",
+			Segments: []gateway.BookingSegment{{Carrier: "BA", FlightNum: "0117", Class: "Y", Brand: brand, Date: soon,
 				Board: "LHR", Off: "JFK", Seats: 1, DepartTime: "0900", ArriveTime: "1200"}}})
 		if err != nil {
 			t.Fatal(err)
@@ -68,7 +68,7 @@ func TestAPassengerWhoIsMovedKeepsTheBrand(t *testing.T) {
 func TestARebookedSegmentKeepsTheBrand(t *testing.T) {
 	ctx := context.Background()
 	gw, _, q := gds(t)
-	day := depart(t, "16DEC")
+	day := depart(t, soon)
 	for _, e := range []avail.Entry{
 		{Key: avail.NewKey("BA", "0117", day, "LHR", "JFK", "Y"), Status: avail.Open, Seats: 9, SeatsKnown: true, Source: avail.SourceAVS},
 		{Key: avail.NewKey("BA", "0179", day, "LHR", "JFK", "Y"), Status: avail.Open, Seats: 9, SeatsKnown: true, Source: avail.SourceAVS},
@@ -77,13 +77,13 @@ func TestARebookedSegmentKeepsTheBrand(t *testing.T) {
 	}
 	res, err := gw.Book(ctx, &gateway.BookingRequest{
 		Passengers: []gateway.BookingPassenger{{Surname: "STRANDED", Given: "ANN", Title: "MS"}},
-		Segments:   []gateway.BookingSegment{{Carrier: "BA", FlightNum: "0117", Class: "Y", Brand: "BASIC", Date: "16DEC", Board: "LHR", Off: "JFK", Seats: 1}},
+		Segments:   []gateway.BookingSegment{{Carrier: "BA", FlightNum: "0117", Class: "Y", Brand: "BASIC", Date: soon, Board: "LHR", Off: "JFK", Seats: 1}},
 		Agent:      "test", Channel: "test",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	asm := []byte("QU LONRM1G\n.LHRRMBA 161200\nASM\nUTC\nCNL\nBA0117/16DEC\nLHR JFK\n")
+	asm := []byte("QU LONRM1G\n.LHRRMBA 161200\nASM\nUTC\nCNL\nBA0117/" + soon + "\nLHR JFK\n")
 	if _, err := gw.Ingest(ctx, "BA", asm); err != nil {
 		t.Fatal(err)
 	}

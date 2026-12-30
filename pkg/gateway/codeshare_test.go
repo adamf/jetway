@@ -33,7 +33,7 @@ func soldUnderBA(t *testing.T, gw *Gateway, locator, op, legStatus string) {
 	now := time.Now().UTC()
 	seg := func(ref int, carrier, number, status string, legOf int) pnr.Segment {
 		return pnr.Segment{Ref: ref, Type: pnr.SegmentAir, Carrier: carrier, FlightNum: number, Class: "Y", Board: "LHR", Off: "JFK",
-			Status: status, Seats: 2, WireDate: "16DEC", Depart: now.AddDate(0, 1, 0), LegOf: legOf}
+			Status: status, Seats: 2, WireDate: soon, Depart: now.AddDate(0, 1, 0), LegOf: legOf}
 	}
 	rec := &pnr.PNR{
 		RecordLocator: locator, Status: pnr.StatusOpen, CreatedAt: now, UpdatedAt: now,
@@ -102,7 +102,7 @@ func TestTheCarrierThatSellsPassesTheTicketOnToTheCarrierThatFlies(t *testing.T)
 		t.Fatalf("AA was sent %d messages after the first advice, want 1", n)
 	}
 	text := last(sent, "AA")
-	for _, want := range []string{"SSR TKNE AA HK1 LHRJFK0100Y16DEC", "/1251000000001C1", "1FLETCHER/ADAM"} {
+	for _, want := range []string{"SSR TKNE AA HK1 LHRJFK0100Y" + soon, "/1251000000001C1", "1FLETCHER/ADAM"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the advice to AA does not have %q:\n%s", want, text)
 		}
@@ -147,7 +147,7 @@ func TestTheCarrierThatSellsPassesTheTicketOnToTheCarrierThatFlies(t *testing.T)
 func reply(t *testing.T, locator, action string, hour int) []byte {
 	t.Helper()
 	text := airimp.Build("",
-		&airimp.Segment{Carrier: "AA", FlightNum: "0100", Class: "Y", Date: "16DEC", Board: "LHR", Off: "JFK", Action: airimp.ActionCode(action), Seats: 2},
+		&airimp.Segment{Carrier: "AA", FlightNum: "0100", Class: "Y", Date: soon, Board: "LHR", Off: "JFK", Action: airimp.ActionCode(action), Seats: 2},
 		&airimp.Name{Count: 2, Surname: "FLETCHER", Givens: []string{"ADAM", "BETH"}},
 		&airimp.Locator{Carrier: "AA", Value: "AAREC1"}, &airimp.Locator{Carrier: "BA", Value: locator})
 	msg := &typeb.Message{Priority: "QU", Destinations: []typeb.Address{mustAddress("LHRRMBA")}, Origin: mustAddress("DFWRMAA"),
@@ -197,7 +197,7 @@ func TestTheCarrierThatFliesIsToldWhenItHasTheRecord(t *testing.T) {
 		tkne := 0
 		sent.mu.Lock()
 		for _, raw := range sent.msgs["AA"][before:] {
-			if strings.Contains(string(raw), "SSR TKNE AA HK1 LHRJFK0100Y16DEC") {
+			if strings.Contains(string(raw), "SSR TKNE AA HK1 LHRJFK0100Y"+soon) {
 				tkne++
 			}
 		}
@@ -239,7 +239,7 @@ func TestADocumentOfTheCarriersOwnIssueIsPassedOn(t *testing.T) {
 	tkne := 0
 	sent.mu.Lock()
 	for _, raw := range sent.msgs["AA"] {
-		if strings.Contains(string(raw), "SSR TKNE AA HK1 LHRJFK0100Y16DEC") {
+		if strings.Contains(string(raw), "SSR TKNE AA HK1 LHRJFK0100Y"+soon) {
 			tkne++
 		}
 	}
@@ -383,7 +383,7 @@ func TestAddSegmentMakesTheOperatingLeg(t *testing.T) {
 	gw, _ := sellingNode(t)
 	ctx := context.Background()
 	soldUnderBA(t, gw, "MKT009", "AA", "XX")
-	leg := BookingSegment{Carrier: "IB", FlightNum: "0100", Class: "Y", Date: "16DEC", Board: "LHR", Off: "JFK", Seats: 2, LegOf: 1}
+	leg := BookingSegment{Carrier: "IB", FlightNum: "0100", Class: "Y", Date: soon, Board: "LHR", Off: "JFK", Seats: 2, LegOf: 1}
 	rec, err := gw.AddSegment(ctx, "MKT009", leg, "codeshare", "operating leg of BA4100")
 	if err != nil {
 		t.Fatal(err)
@@ -706,7 +706,7 @@ func TestAnOperatingLegIsTheLegOfAFlight(t *testing.T) {
 	rewrite(t, gw, "MKT019", func(rec *pnr.PNR) {
 		rec.Segments = append(rec.Segments, pnr.Segment{Ref: 3, Type: pnr.SegmentSurface, Board: "JFK", Off: "EWR"})
 	})
-	leg := BookingSegment{Carrier: "IB", FlightNum: "0100", Class: "Y", Date: "16DEC", Board: "LHR", Off: "JFK", Seats: 2, LegOf: 3}
+	leg := BookingSegment{Carrier: "IB", FlightNum: "0100", Class: "Y", Date: soon, Board: "LHR", Off: "JFK", Seats: 2, LegOf: 3}
 	if _, err := gw.AddSegment(ctx, "MKT019", leg, "codeshare", ""); err == nil || !strings.Contains(err.Error(), "no air segment 3") {
 		t.Errorf("a leg of a part by land: %v, want a refusal", err)
 	}

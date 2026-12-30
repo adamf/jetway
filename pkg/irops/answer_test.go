@@ -55,13 +55,13 @@ func strand(t *testing.T, gds *gateway.Gateway) (locator string) {
 	ctx := context.Background()
 	res, err := gds.Book(ctx, &gateway.BookingRequest{
 		Passengers: []gateway.BookingPassenger{{Surname: "STRANDED", Given: "ANN", Title: "MS"}},
-		Segments:   []gateway.BookingSegment{{Carrier: "BA", FlightNum: "0117", Class: "Y", Date: "16DEC", Board: "LHR", Off: "JFK", Seats: 1}},
+		Segments:   []gateway.BookingSegment{{Carrier: "BA", FlightNum: "0117", Class: "Y", Date: soon, Board: "LHR", Off: "JFK", Seats: 1}},
 		Agent:      "test", Channel: "test",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := gds.Ingest(ctx, "BA", []byte("QU LONRM1G\n.LHRRMBA 161200\nASM\nUTC\nCNL\nBA0117/16DEC\nLHR JFK\n")); err != nil {
+	if _, err := gds.Ingest(ctx, "BA", []byte("QU LONRM1G\n.LHRRMBA 161200\nASM\nUTC\nCNL\nBA0117/"+soon+"\nLHR JFK\n")); err != nil {
 		t.Fatal(err)
 	}
 	return res.PNR.RecordLocator
@@ -96,7 +96,7 @@ func TestEngineTakesTheConfirmedSeatOverTheWaitlist(t *testing.T) {
 	ctx := context.Background()
 	gds, q, _ := carrierWithSeats(t, map[string]int{"0117": 9, "0175": 0, "0179": 9})
 	loc := strand(t, gds)
-	day := depart(t, "16DEC")
+	day := depart(t, soon)
 	var out []Outcome
 	e := &Engine{Gateway: gds, Store: gds.Store, Queues: q, By: "irops", AskCarriers: true, ReplyTimeout: 2 * time.Second,
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Schedule: alternatives(day),
@@ -127,7 +127,7 @@ func TestEngineWaitlistsWhenNothingConfirms(t *testing.T) {
 	ctx := context.Background()
 	gds, q, _ := carrierWithSeats(t, map[string]int{"0117": 9, "0175": 0, "0179": 0})
 	loc := strand(t, gds)
-	day := depart(t, "16DEC")
+	day := depart(t, soon)
 	e := &Engine{Gateway: gds, Store: gds.Store, Queues: q, By: "irops", AskCarriers: true, ReplyTimeout: 2 * time.Second,
 		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Schedule: alternatives(day)}
 	items, _ := gds.Store.ListQueue(ctx, store.QueueFilter{Queue: store.QueueScheduleChange})
@@ -154,7 +154,7 @@ func TestEngineWaitlistsWhenNothingConfirms(t *testing.T) {
 		for _, fl := range []string{"0175", "0179"} {
 			if _, err := gds2.Book(ctx, &gateway.BookingRequest{
 				Passengers: []gateway.BookingPassenger{{Surname: "EARLIER", Given: "BOB", Title: "MR"}},
-				Segments:   []gateway.BookingSegment{{Carrier: "BA", FlightNum: fl, Class: "Y", Date: "16DEC", Board: "LHR", Off: "JFK", Seats: 1}},
+				Segments:   []gateway.BookingSegment{{Carrier: "BA", FlightNum: fl, Class: "Y", Date: soon, Board: "LHR", Off: "JFK", Seats: 1}},
 				Agent:      "test", Channel: "test"}); err != nil {
 				t.Fatal(err)
 			}

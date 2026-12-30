@@ -52,8 +52,8 @@ func (k *told) lines() string {
 func TestTheAirlineTellsThePassengersWhatBecameOfThem(t *testing.T) {
 	ctx := context.Background()
 	gw, q, _ := airline(t, "BA", "LHRRMBA", map[string]int{"0117": 9, "0175": 2})
-	day := depart(t, "16DEC")
-	seg := gateway.BookingSegment{Carrier: "BA", FlightNum: "0117", Class: "Y", Date: "16DEC", Board: "LHR", Off: "JFK", DepartTime: "0900", ArriveTime: "1200"}
+	day := depart(t, soon)
+	seg := gateway.BookingSegment{Carrier: "BA", FlightNum: "0117", Class: "Y", Date: soon, Board: "LHR", Off: "JFK", DepartTime: "0900", ArriveTime: "1200"}
 	first, err := gw.Book(ctx, &gateway.BookingRequest{Agent: "web", Channel: "direct", Segments: []gateway.BookingSegment{seg},
 		Passengers: []gateway.BookingPassenger{{Surname: "FIRST", Given: "ADA", Title: "MS", Email: "ada@example.com"}, {Surname: "FIRST", Given: "BEA", Title: "MS"}}})
 	if err != nil {
@@ -81,11 +81,11 @@ func TestTheAirlineTellsThePassengersWhatBecameOfThem(t *testing.T) {
 	}
 	loc1, loc2 := first.PNR.RecordLocator, second.PNR.RecordLocator
 	moved, cancelled := sink.notices[0], sink.notices[1]
-	if moved.Locator != loc1 || moved.Text != "You no longer fly on BA117 16DEC LHR-JFK. You now fly on BA175 16DEC LHR-JFK, which leaves at 13:00. Booking "+loc1+", for FIRST/ADA MS." ||
+	if moved.Locator != loc1 || moved.Text != "You no longer fly on BA117 "+soon+" LHR-JFK. You now fly on BA175 "+soon+" LHR-JFK, which leaves at 13:00. Booking "+loc1+", for FIRST/ADA MS." ||
 		len(moved.Now) != 1 || moved.Now[0].Number != "0175" || moved.Now[0].Departs != "1300" || moved.Flight.Departs != "0900" {
 		t.Errorf("ADA's notice: %+v", moved)
 	}
-	if cancelled.Locator != loc2 || cancelled.Text != "BA117 16DEC LHR-JFK is cancelled. Reason: aircraft unserviceable. We will tell you when you have another flight. Booking "+loc2+", for SECOND/CY MR." {
+	if cancelled.Locator != loc2 || cancelled.Text != "BA117 "+soon+" LHR-JFK is cancelled. Reason: aircraft unserviceable. We will tell you when you have another flight. Booking "+loc2+", for SECOND/CY MR." {
 		t.Errorf("CY's notice: %+v", cancelled)
 	}
 	if list := n.Unreached(); len(list) != 1 || list[0].Passenger != "FIRST/BEA MS" || list[0].Why != notify.NoContact || list[0].Kind != notify.Moved {
@@ -122,7 +122,7 @@ func TestTheAirlineTellsThePassengersWhatBecameOfThem(t *testing.T) {
 func TestADistributionSystemTellsThePassengerOfTheNewFlight(t *testing.T) {
 	ctx := context.Background()
 	gw, _, q := gds(t)
-	day := depart(t, "16DEC")
+	day := depart(t, soon)
 	for _, e := range []avail.Entry{
 		{Key: avail.NewKey("BA", "0117", day, "LHR", "JFK", "Y"), Status: avail.Open, Seats: 9, SeatsKnown: true, Source: avail.SourceAVS},
 		{Key: avail.NewKey("BA", "0179", day, "LHR", "JFK", "Y"), Status: avail.Open, Seats: 9, SeatsKnown: true, Source: avail.SourceAVS},
@@ -131,7 +131,7 @@ func TestADistributionSystemTellsThePassengerOfTheNewFlight(t *testing.T) {
 	}
 	res, err := gw.Book(ctx, &gateway.BookingRequest{
 		Passengers: []gateway.BookingPassenger{{Surname: "STRANDED", Given: "ANN", Title: "MS", Email: "ann@example.org"}},
-		Segments:   []gateway.BookingSegment{{Carrier: "BA", FlightNum: "0117", Class: "Y", Date: "16DEC", Board: "LHR", Off: "JFK", Seats: 1, DepartTime: "0900"}},
+		Segments:   []gateway.BookingSegment{{Carrier: "BA", FlightNum: "0117", Class: "Y", Date: soon, Board: "LHR", Off: "JFK", Seats: 1, DepartTime: "0900"}},
 		Agent:      "test", Channel: "test",
 	})
 	if err != nil {
@@ -140,7 +140,7 @@ func TestADistributionSystemTellsThePassengerOfTheNewFlight(t *testing.T) {
 	sink := &told{}
 	n := &notify.Notifier{Sink: sink}
 	gw.Notify = n
-	if _, err := gw.Ingest(ctx, "BA", []byte("QU LONRM1G\n.LHRRMBA 161200\nASM\nUTC\nCNL\nBA0117/16DEC\nLHR JFK\n")); err != nil {
+	if _, err := gw.Ingest(ctx, "BA", []byte("QU LONRM1G\n.LHRRMBA 161200\nASM\nUTC\nCNL\nBA0117/"+soon+"\nLHR JFK\n")); err != nil {
 		t.Fatal(err)
 	}
 	e := &Engine{Gateway: gw, Store: gw.Store, Queues: q, By: "irops", Log: quiet(), Notify: n,
@@ -153,7 +153,7 @@ func TestADistributionSystemTellsThePassengerOfTheNewFlight(t *testing.T) {
 	if got, want := sink.lines(), "cancelled STRANDED/ANN MS email ann@example.org\nmoved STRANDED/ANN MS email ann@example.org"; got != want {
 		t.Fatalf("the passenger was told:\n%s\nwant:\n%s", got, want)
 	}
-	if got, want := sink.notices[1].Text, "You no longer fly on BA117 16DEC LHR-JFK. You now fly on BA179 16DEC LHR-JFK, which leaves at 18:00. Booking "+res.PNR.RecordLocator+", for STRANDED/ANN MS."; got != want {
+	if got, want := sink.notices[1].Text, "You no longer fly on BA117 "+soon+" LHR-JFK. You now fly on BA179 "+soon+" LHR-JFK, which leaves at 18:00. Booking "+res.PNR.RecordLocator+", for STRANDED/ANN MS."; got != want {
 		t.Errorf("the notice of the new flight: %q\nwant %q", got, want)
 	}
 }

@@ -68,7 +68,7 @@ func depart(t *testing.T, wire string) time.Time {
 func TestEngineRebooksACancelledFlight(t *testing.T) {
 	ctx := context.Background()
 	gw, w, q := gds(t)
-	day := depart(t, "16DEC")
+	day := depart(t, soon)
 	// BA0117 is the passenger's flight; BA0175 later the same day is full;
 	// BA0179 later still has seats on free sale.
 	for _, e := range []avail.Entry{
@@ -80,7 +80,7 @@ func TestEngineRebooksACancelledFlight(t *testing.T) {
 	}
 	res, err := gw.Book(ctx, &gateway.BookingRequest{
 		Passengers: []gateway.BookingPassenger{{Surname: "STRANDED", Given: "ANN", Title: "MS"}},
-		Segments:   []gateway.BookingSegment{{Carrier: "BA", FlightNum: "0117", Class: "Y", Date: "16DEC", Board: "LHR", Off: "JFK", Seats: 1}},
+		Segments:   []gateway.BookingSegment{{Carrier: "BA", FlightNum: "0117", Class: "Y", Date: soon, Board: "LHR", Off: "JFK", Seats: 1}},
 		Agent:      "test", Channel: "test",
 	})
 	if err != nil {
@@ -90,7 +90,7 @@ func TestEngineRebooksACancelledFlight(t *testing.T) {
 	sellsBefore := len(w.texts("BA"))
 
 	// The carrier cancels BA0117: the ASM lands and queues the booking.
-	asm := []byte("QU LONRM1G\n.LHRRMBA 161200\nASM\nUTC\nCNL\nBA0117/16DEC\nLHR JFK\n")
+	asm := []byte("QU LONRM1G\n.LHRRMBA 161200\nASM\nUTC\nCNL\nBA0117/" + soon + "\nLHR JFK\n")
 	if _, err := gw.Ingest(ctx, "BA", asm); err != nil {
 		t.Fatal(err)
 	}
@@ -176,17 +176,17 @@ func TestEngineRebooksACancelledFlight(t *testing.T) {
 func TestEngineLeavesTheUnsolvableForAPerson(t *testing.T) {
 	ctx := context.Background()
 	gw, _, q := gds(t)
-	day := depart(t, "16DEC")
+	day := depart(t, soon)
 	gw.Avail.Put(avail.Entry{Key: avail.NewKey("BA", "0117", day, "LHR", "JFK", "Y"), Status: avail.Open, Seats: 9, SeatsKnown: true, Source: avail.SourceAVS})
 	gw.Avail.Put(avail.Entry{Key: avail.NewKey("BA", "0175", day, "LHR", "JFK", "Y"), Status: avail.Closed, Source: avail.SourceAVS})
 	if _, err := gw.Book(ctx, &gateway.BookingRequest{
 		Passengers: []gateway.BookingPassenger{{Surname: "STUCK", Given: "BOB", Title: "MR"}},
-		Segments:   []gateway.BookingSegment{{Carrier: "BA", FlightNum: "0117", Class: "Y", Date: "16DEC", Board: "LHR", Off: "JFK", Seats: 1}},
+		Segments:   []gateway.BookingSegment{{Carrier: "BA", FlightNum: "0117", Class: "Y", Date: soon, Board: "LHR", Off: "JFK", Seats: 1}},
 		Agent:      "test", Channel: "test",
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := gw.Ingest(ctx, "BA", []byte("QU LONRM1G\n.LHRRMBA 161200\nASM\nUTC\nCNL\nBA0117/16DEC\nLHR JFK\n")); err != nil {
+	if _, err := gw.Ingest(ctx, "BA", []byte("QU LONRM1G\n.LHRRMBA 161200\nASM\nUTC\nCNL\nBA0117/"+soon+"\nLHR JFK\n")); err != nil {
 		t.Fatal(err)
 	}
 	asked := 0

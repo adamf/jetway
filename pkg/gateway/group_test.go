@@ -41,7 +41,7 @@ func soldOf(inv *inventory.Inventory) int {
 
 func groupRequest(size int, carrier string, names ...string) *gateway.BookingRequest {
 	req := &gateway.BookingRequest{Agent: "groups", Channel: "direct", Group: &gateway.BookingGroup{Name: "ski tour", Size: size},
-		Segments: []gateway.BookingSegment{{Carrier: carrier, FlightNum: "0117", Class: "Y", Date: "16DEC", Board: "LHR", Off: "JFK"}}}
+		Segments: []gateway.BookingSegment{{Carrier: carrier, FlightNum: "0117", Class: "Y", Date: soon, Board: "LHR", Off: "JFK"}}}
 	for _, n := range names {
 		req.Passengers = append(req.Passengers, gateway.BookingPassenger{Surname: n, Given: "A", Title: "MS"})
 	}
@@ -209,7 +209,7 @@ func TestWhatIsNoGroup(t *testing.T) {
 	// A group record that holds a seat on another carrier's flight gives
 	// no seat back here.
 	other := &pnr.PNR{RecordLocator: "OTHER1", Status: pnr.StatusOpen, Group: &pnr.Group{Name: "CHOIR", Size: 15},
-		Segments: []pnr.Segment{{Ref: 1, Type: pnr.SegmentAir, Carrier: "AA", FlightNum: "0101", Class: "Y", WireDate: "16DEC", Board: "JFK", Off: "LAX", Status: "HK", Seats: 15}}}
+		Segments: []pnr.Segment{{Ref: 1, Type: pnr.SegmentAir, Carrier: "AA", FlightNum: "0101", Class: "Y", WireDate: soon, Board: "JFK", Off: "LAX", Status: "HK", Seats: 15}}}
 	if err := gw.Store.CreatePNR(ctx, other, nil); err != nil {
 		t.Fatal(err)
 	}
