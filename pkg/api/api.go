@@ -149,7 +149,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/stream", s.stream)
 	s.dcsRoutes(mux)
 
-	return logRequests(s.Log, s.adminGate(mux))
+	return Secure(logRequests(s.Log, s.adminGate(mux)))
 }
 
 // maxStreams caps the consoles that may hold /api/stream open at once; a
@@ -287,14 +287,17 @@ func (s *Server) console(w http.ResponseWriter, r *http.Request) { ConsolePage(w
 // say at /switch/. Every request the page makes is relative (api/status,
 // api/stream), so the embedder must answer the API under the same prefix:
 // http.StripPrefix over the server's Handler does that.
+//
+// The page is served with a Content-Security-Policy that names a nonce,
+// and its script and style elements have the nonce. An embedder that adds
+// a script to the page reads the nonce with PageNonce.
 func ConsolePage(w http.ResponseWriter, r *http.Request) {
 	b, err := consoleFS.ReadFile("console.html")
 	if err != nil {
 		http.Error(w, "console unavailable", http.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Write(b)
+	writePage(w, string(b))
 }
 
 func (s *Server) status(w http.ResponseWriter, r *http.Request) {

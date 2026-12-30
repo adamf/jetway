@@ -1,0 +1,70 @@
+### 61 ASI: HTML with plus, next statement has a comparison
+fetch("/x").then(r=>r.json()).then(d=>{
+  const o=document.getElementById("out")
+  o.innerHTML="<b>"+d.name+"</b>"
+  const late=d.delay>15;
+});
+### 62 ASI: HTML with plus, next statement has a ternary of constants
+fetch("/x").then(r=>r.json()).then(d=>{
+  const o=document.getElementById("out")
+  o.innerHTML="<b>"+d.name+"</b>"
+  o.className=d.ok?"good":"bad";
+});
+### 63 constant unquoted handler in a string
+document.getElementById("out").innerHTML="<button onclick=go()>go</button>";
+### 64 template: regex with a brace ends the substitution early
+fetch("/x").then(r=>r.json()).then(d=>{ document.getElementById("out").innerHTML=`<b>${/\}/.test(d.k)?d.name:""}</b>`; });
+### 65 protocol-relative href with a host from data
+fetch("/x").then(r=>r.json()).then(d=>{ document.getElementById("out").innerHTML="<a href='//"+esc(d.host)+"/x'>x</a>"; });
+### 66 href property: scheme constant then host from data
+fetch("/x").then(r=>r.json()).then(d=>{ document.getElementById("lnk").href="http"+(d.tls?"s":"")+"://"+d.host+"/"; });
+### 67 href='https://' + host in HTML
+fetch("/x").then(r=>r.json()).then(d=>{ document.getElementById("out").innerHTML="<a href='https://"+esc(d.host)+"/'>x</a>"; });
+### 68 formaction / form action to https host of data
+fetch("/x").then(r=>r.json()).then(d=>{ document.getElementById("out").innerHTML="<form action='https://"+esc(d.host)+"/'><input name=k></form>"; });
+### 69 meta refresh with a value
+fetch("/x").then(r=>r.json()).then(d=>{ document.head.innerHTML+="<meta http-equiv='refresh' content='0;url="+esc(d.next)+"'>"; });
+### 70 svg animate/set of href with a value
+fetch("/x").then(r=>r.json()).then(d=>{ document.getElementById("out").innerHTML="<svg><a><set attributeName='href' to='"+esc(d.u)+"'/><text y='20'>x</text></a></svg>"; });
+### 71 attribute name from data through setattrs object key
+fetch("/x").then(r=>r.json()).then(d=>{ setattrs(document.getElementById("out"), d.attrs); });
+### 72 style element text with esc
+fetch("/x").then(r=>r.json()).then(d=>{ document.getElementById("out").innerHTML="<style>.k{color:"+esc(d.color)+"}</style>"; });
+### 73 el.style.cssText / setAttribute style from data
+fetch("/x").then(r=>r.json()).then(d=>{ document.getElementById("out").setAttribute("style", d.css); });
+### 74 text of a made script element with a tag from a variable
+fetch("/x").then(r=>r.json()).then(d=>{ const tag="scr"+"ipt"; const s=document.createElement(tag); s.textContent=d.code; document.body.append(s); });
+### 75 mutual recursion (second function cached as safe)
+function f(n){ if(n) return g(n-1); return window.NAME; }
+function g(n){ return f(n); }
+fetch("/x").then(r=>r.json()).then(d=>{ window.NAME=d.name; const a=String(f(1)); document.getElementById("out").innerHTML=g(1); });
+### 76 timer: setTimeout with a concatenated string
+fetch("/x").then(r=>r.json()).then(d=>{ setTimeout("go('"+d.id+"')", 10); });
+### 77 timer: setInterval with a variable that holds a string
+fetch("/x").then(r=>r.json()).then(d=>{ const code="go('"+d.id+"')"; setInterval(code, 1000); });
+### 78 location.assign through a name
+fetch("/x").then(r=>r.json()).then(d=>{ const l=location; l.assign(d.next); });
+### 79 history / navigation API
+fetch("/x").then(r=>r.json()).then(d=>{ navigation.navigate(d.next); });
+### 80 iframe src through setattrs-free path: frame.contentWindow.location
+fetch("/x").then(r=>r.json()).then(d=>{ document.getElementById("fr").contentWindow.location=d.next; });
+### 81 a.click() on anchor built by innerHTML with weblink (control: must pass)
+fetch("/x").then(r=>r.json()).then(d=>{ document.getElementById("out").innerHTML="<a href='"+weblink(d.u)+"'>"+esc(d.t)+"</a>"; });
+### 82 number field joined bare (control: must be caught)
+fetch("/x").then(r=>r.json()).then(d=>{ document.getElementById("out").innerHTML="<b>"+d.count+"</b>"; });
+### 83 outerHTML through bracket + property named of
+fetch("/x").then(r=>r.json()).then(d=>{ document.getElementById("out").innerHTML="<b>"+d.of+"</b>"; });
+### 84 property named in then plus (the builder's gap; control)
+fetch("/x").then(r=>r.json()).then(d=>{ document.getElementById("out").innerHTML="<b>"+d.in+d.name+"</b>"; });
+### 85 value after typeof-like keyword property: d.new + d.name
+fetch("/x").then(r=>r.json()).then(d=>{ document.getElementById("out").innerHTML=d.typeof+d.name; });
+### 86 unary minus on a property named in: -d.in + d.name
+fetch("/x").then(r=>r.json()).then(d=>{ document.getElementById("out").innerHTML=-d.x.in+d.name; });
+### 87 x[k] in computed access then plus: -a["in"] ... keyword ident before plus via bracket
+fetch("/x").then(r=>r.json()).then(d=>{ let n=0; document.getElementById("out").innerHTML=!n+d.name; });
+### 88 comparison laundering inside sum without parens is boolean (control: accepted is right)
+fetch("/x").then(r=>r.json()).then(d=>{ document.getElementById("out").innerHTML="<b>"+d.name>""; });
+### 89 instanceof / in laundering: value on the right of in? ("x" in d) + d.name
+fetch("/x").then(r=>r.json()).then(d=>{ document.getElementById("out").innerHTML=("a" in d)+d.name; });
+### 90 arithmetic laundering: d.name - 0 is a number (control), but a + (b - c) pieces
+fetch("/x").then(r=>r.json()).then(d=>{ document.getElementById("out").innerHTML="<b>"+d.name+(d.a-d.b); });

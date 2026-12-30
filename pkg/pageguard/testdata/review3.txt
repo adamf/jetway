@@ -1,0 +1,17 @@
+### 91 instanceof in a leading bracket: (e instanceof Error?"error: ":"")+e.message
+async function load(){ try{ await fetch("/x"); }catch(e){ document.getElementById("out").innerHTML=(e instanceof TypeError?"network: ":"")+e.message; } }
+### 92 in in a leading bracket: ("note" in d?"<i>":"")+d.note
+fetch("/x").then(r=>r.json()).then(d=>{ document.getElementById("out").innerHTML=("note" in d?"<i>note</i> ":"")+d.note; });
+### 93 minus in a leading bracket, then a property: (i-1<0?d.first:d.prev).name
+fetch("/x").then(r=>r.json()).then(d=>{ let i=0; document.getElementById("out").innerHTML=(i-1<0?d.first:d.prev).name; });
+### 94 minus in a leading bracket, list then join: (n-1?d.list:d.one).join("")
+fetch("/x").then(r=>r.json()).then(d=>{ const n=d.n; document.getElementById("out").innerHTML=(n-1?d.list:d.one).join(""); });
+### 95 slash in a leading bracket: (d.a/2||d).name
+fetch("/x").then(r=>r.json()).then(d=>{ document.getElementById("out").innerHTML=(d.total/2>10?d.big:d.small).label; });
+### 96 the same through a variable and a function (follows names)
+function label(d){ return (d.rows.length-1?d.rows[0]:d).name; }
+fetch("/x").then(r=>r.json()).then(d=>{ let s=""; s+="<li>"+label(d)+"</li>"; document.getElementById("out").innerHTML=s; });
+### 97 control: the same with no bracket at the start is caught
+fetch("/x").then(r=>r.json()).then(d=>{ let i=0; document.getElementById("out").innerHTML=""+(i-1<0?d.first:d.prev).name; });
+### 98 unicode escape (why was 34 caught?) plain
+fetch("/x").then(r=>r.json()).then(d=>{ const o=document.getElementById("out"); o.innerHTML=d.name; });

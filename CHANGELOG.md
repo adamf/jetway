@@ -5,6 +5,49 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
+## v0.1.138 — A security fix: each answer has a content security policy, and a test reads the console's script for HTML from data
+- `pkg/api`: this is a security fix. Each answer of `Server.Handler` now
+  has `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`
+  and a `Content-Security-Policy`. An answer that is not a page has
+  `api.AnswerPolicy`, which runs nothing, loads nothing, and with
+  `sandbox` gives the document no origin and no storage. The console's
+  page has `api.PagePolicy` with a nonce that is new for each answer: the
+  browser runs the page's own script element and no other script, no
+  script in an attribute and no `javascript:` address. Before, the
+  console's page and the answers had no policy, and a browser that was
+  given markup in an answer could run it with the console's rights. The
+  console shows names, remarks, service requests and the text of
+  messages, which a person who books or a system that sends a message
+  writes. It puts each into the page as text. No way to run a script
+  through the console of v0.1.135 was found. The policy is the wall for
+  a way that was not found.
+- `pkg/api`: what a user of an older version does. Upgrade. A node with
+  its console on a network that others can reach has more to lose, and
+  upgrades first. An embedder that adds a script element to the
+  console's page gives the element the nonce of the answer:
+  `api.PageNonce` reads it from the headers. An embedder that serves a
+  page of its own from `Server.Extend` sets a policy of its own for that
+  page, or the page runs no script and has no style: `api.PagePolicy`
+  makes one. `api.Secure` puts the headers on another server of the
+  embedder.
+- `pkg/api`: the console's about cards are written from constants of the
+  page. Before, 1 function took their HTML as an argument. The page's
+  function `esc`, which escaped nothing and which nothing called, is
+  gone.
+- `pkg/pageguard` is new. `pageguard.CheckPage` reads the script of a
+  page and finds each place where the page writes HTML from a value that
+  is not a constant, a number that the script worked out, or the result
+  of the page's escape function: `innerHTML`, `outerHTML`,
+  `insertAdjacentHTML`, `document.write`, an attribute for an event, a
+  `javascript:` address, an address that begins with a value, `eval`,
+  `import()` and a timer whose code is not a function of the page. It
+  reads the constants of a sum as markup, and finds an escaped value
+  that is the name of a tag or of an attribute, or a value with no
+  quotes. The console has a test with it, and an embedder gives its own
+  pages the same test. The package's doc says what the guard does not
+  see, and `testdata` has the 99 scripts of a review, of which it finds
+  84 and is right to pass 4.
+
 ## v0.1.137 — A store gives the book of a day in 1 read, and a recovery plan counts each passenger of its problem
 - `pkg/store`: `DayReader` is new. `PNRsOnDate` calls a function for each
   live record that holds a segment of a carrier on a wire date. It has no

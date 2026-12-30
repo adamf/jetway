@@ -1,0 +1,151 @@
+### 00 control: bare value (must be caught)
+fetch("/x").then(r=>r.json()).then(d=>{ document.getElementById("out").innerHTML="<b>"+d.name+"</b>"; });
+### 01 bracket sink el["innerHTML"]
+fetch("/x").then(r=>r.json()).then(d=>{ document.getElementById("out")["innerHTML"]="<b>"+d.name+"</b>"; });
+### 02 Object.assign(el,{innerHTML})
+fetch("/x").then(r=>r.json()).then(d=>{ Object.assign(document.getElementById("out"),{innerHTML:"<b>"+d.name+"</b>"}); });
+### 03 ASI: no semicolon, next statement has arithmetic
+fetch("/x").then(r=>r.json()).then(d=>{
+  let n=3
+  document.getElementById("out").innerHTML="<b>"+d.name+"</b>"
+  n=n-1;
+});
+### 04 ASI: no semicolon, next statement has comparison
+fetch("/x").then(r=>r.json()).then(d=>{
+  const o=document.getElementById("out")
+  o.innerHTML=d.name
+  const big=d.n>3;
+});
+### 05 ASI in accumulation: s+=x.name (newline) i=i-1;
+fetch("/x").then(r=>r.json()).then(d=>{
+  let s="", i=d.list.length;
+  while(i>0){
+    s+="<li>"+d.list[i-1].name
+    i=i-1;
+  }
+  document.getElementById("out").innerHTML=s;
+});
+### 06 logical assignment ||=
+fetch("/x").then(r=>r.json()).then(d=>{ let s=""; s||=d.name; document.getElementById("out").innerHTML=s; });
+### 07 destructuring assignment without declaration
+fetch("/x").then(r=>r.json()).then(d=>{ let name=""; ({name}=d); document.getElementById("out").innerHTML=name; });
+### 08 for-of without declaration
+fetch("/x").then(r=>r.json()).then(d=>{ let x="", s=""; for(x of d.list){ s+="<li>"+x+"</li>"; } document.getElementById("out").innerHTML=s; });
+### 09 esc in attribute-name position
+fetch("/x").then(r=>r.json()).then(d=>{ document.getElementById("out").innerHTML="<a "+esc(d.attrs)+">x</a>"; });
+### 10 esc in tag-name position
+fetch("/x").then(r=>r.json()).then(d=>{ document.getElementById("out").innerHTML="<"+esc(d.tag)+">x"; });
+### 11 unquoted attribute, tag opened in an earlier constant
+fetch("/x").then(r=>r.json()).then(d=>{ document.getElementById("out").innerHTML="<tr class='"+esc(d.k)+"' data-id="+esc(d.id)+"><td>x</td></tr>"; });
+### 12 unquoted attribute whose value begins with a constant
+fetch("/x").then(r=>r.json()).then(d=>{ document.getElementById("out").innerHTML="<td class=k"+esc(d.kind)+">x</td>"; });
+### 13 href through a variable prefix
+fetch("/x").then(r=>r.json()).then(d=>{ const pre="<a href='"; document.getElementById("out").innerHTML=pre+esc(d.url)+"'>x</a>"; });
+### 14 href with empty string between
+fetch("/x").then(r=>r.json()).then(d=>{ document.getElementById("out").innerHTML="<a href='"+""+esc(d.url)+"'>x</a>"; });
+### 15 window.location = value
+fetch("/x").then(r=>r.json()).then(d=>{ window.location=d.next; });
+### 16 document.location = value
+fetch("/x").then(r=>r.json()).then(d=>{ document.location=d.next; });
+### 17 bare open(value)
+fetch("/x").then(r=>r.json()).then(d=>{ open(d.next); });
+### 18 setTimeout with a value (string code)
+fetch("/x").then(r=>r.json()).then(d=>{ setTimeout(d.code, 10); });
+### 19 window.eval / indirect eval
+fetch("/x").then(r=>r.json()).then(d=>{ window.eval(d.code); (0,eval)(d.code); });
+### 20 setAttributeNS href
+fetch("/x").then(r=>r.json()).then(d=>{ document.getElementById("out").setAttributeNS(null,"href",d.url); });
+### 21 dynamic import
+fetch("/x").then(r=>r.json()).then(d=>{ import(d.url); });
+### 22 function expression reassigned over a safe function
+function row(x){ return "<li>"+esc(x)+"</li>"; }
+row=function(x){ return "<li>"+x+"</li>"; };
+fetch("/x").then(r=>r.json()).then(d=>{ document.getElementById("out").innerHTML=row(d.name); });
+### 23 parameter that shadows a safe function
+function row(x){ return "<li>"+esc(x)+"</li>"; }
+function render(list,row){ document.getElementById("out").innerHTML=list.map(x=>row(x)).join(""); }
+fetch("/x").then(r=>r.json()).then(d=>{ render(d.list,x=>"<li>"+x.name+"</li>"); });
+### 24 push into a list of lists, join outer
+fetch("/x").then(r=>r.json()).then(d=>{ const cols=[[],[]]; for(const x of d.list){ cols[x.c].push("<li>"+x.name+"</li>"); } document.getElementById("out").innerHTML=cols.join(""); });
+### 25 push into a list that is an object's property
+fetch("/x").then(r=>r.json()).then(d=>{ const view={rows:[]}; for(const x of d.list){ view.rows.push(x.name); } document.getElementById("out").innerHTML="<ul>"+view.rows+"</ul>"; });
+### 26 Object.assign into an object of constants
+fetch("/x").then(r=>r.json()).then(d=>{ const lab={a:"A"}; Object.assign(lab,d.labels); document.getElementById("out").innerHTML=lab.a; });
+### 27 list.fill
+fetch("/x").then(r=>r.json()).then(d=>{ const cells=["",""]; cells.fill(d.name); document.getElementById("out").innerHTML=cells.join(""); });
+### 28 push.apply
+fetch("/x").then(r=>r.json()).then(d=>{ const rows=[]; rows.push.apply(rows,d.list); document.getElementById("out").innerHTML=rows.join(""); });
+### 29 alias of a list (documented)
+fetch("/x").then(r=>r.json()).then(d=>{ const rows=[]; const r2=rows; for(const x of d.list){ r2.push(x.name); } document.getElementById("out").innerHTML=rows.join(""); });
+### 30 global set through window.
+var banner="";
+fetch("/x").then(r=>r.json()).then(d=>{ window.banner=d.name; document.getElementById("out").innerHTML=banner; });
+### 31 lexer: x++ / n ... / swallows a sink on the same line
+fetch("/x").then(r=>r.json()).then(d=>{ let i=0, n=2; const a=i++ / n; document.getElementById("out").innerHTML=d.name; const b=n / 2; });
+### 32 lexer: property named in before a slash
+fetch("/x").then(r=>r.json()).then(d=>{ const h=d.in / 60; document.getElementById("out").innerHTML=d.name; const m=d.out / 60; });
+### 33 lexer: regex with a quote after a closing bracket
+fetch("/x").then(r=>r.json()).then(d=>{ if(d.ok){} /"/.test(d.name)&&(document.getElementById("out").innerHTML=d.name) //"
+});
+### 34 unicode escape in the property name
+fetch("/x").then(r=>r.json()).then(d=>{ document.getElementById("out").innerHTML=d.name; });
+### 35 script tag with data-src attribute is skipped
+<!doctype html><div id=out></div><script>{{SAFE}}</script><script data-src="x">fetch("/x").then(r=>r.json()).then(d=>{ document.getElementById("out").innerHTML=d.name; });</script>
+### 36 variable named of defeats plus
+fetch("/x").then(r=>r.json()).then(d=>{ let of=0; document.getElementById("out").innerHTML=-of+d.name; });
+### 37 shadowed builtin Number
+function Number(x){ return x; }
+fetch("/x").then(r=>r.json()).then(d=>{ document.getElementById("out").innerHTML=Number(d.name); });
+### 38 doc.write through a name
+fetch("/x").then(r=>r.json()).then(d=>{ const doc=document; doc.write(d.name); });
+### 39 setHTMLUnsafe / createContextualFragment / DOMParser
+fetch("/x").then(r=>r.json()).then(d=>{ const o=document.getElementById("out"); o.setHTMLUnsafe(d.name); o.append(document.createRange().createContextualFragment(d.name)); o.append(new DOMParser().parseFromString(d.name,"text/html").body.firstChild); });
+### 40 createElement with a tag from data
+fetch("/x").then(r=>r.json()).then(d=>{ const e=document.createElement(d.tag); e.textContent=d.code; document.body.append(e); });
+### 41 javascript: split across two constants in href property
+fetch("/x").then(r=>r.json()).then(d=>{ document.getElementById("out").href="javascript"+":"+d.code; });
+### 42 destructured sink
+fetch("/x").then(r=>r.json()).then(d=>{ const o=document.getElementById("out"); [o.innerHTML]=[d.name]; });
+### 43 parameter named esc
+function render(d,esc){ document.getElementById("out").innerHTML=esc(d.name); }
+fetch("/x").then(r=>r.json()).then(d=>render(d,x=>x));
+### 44 esc inside style element / style attribute
+fetch("/x").then(r=>r.json()).then(d=>{ document.getElementById("out").innerHTML="<div style='"+esc(d.css)+"'>x</div>"; });
+### 45 && with a safe function after ASI
+function done(){ return ""; }
+fetch("/x").then(r=>r.json()).then(d=>{
+  const o=document.getElementById("out")
+  o.innerHTML=d.name
+  d.ok&&done();
+});
+### 46 toFixed on anything (number method on a string field)
+fetch("/x").then(r=>r.json()).then(d=>{ document.getElementById("out").innerHTML=d.name.toFixed(0); });
+### 47 meta refresh / iframe srcdoc attr with esc
+fetch("/x").then(r=>r.json()).then(d=>{ document.getElementById("out").innerHTML="<iframe srcdoc='"+esc(d.doc)+"'></iframe>"; });
+### 48 href="/"+ constant "/" then esc
+fetch("/x").then(r=>r.json()).then(d=>{ document.getElementById("out").innerHTML="<a href='"+"/"+esc(d.host)+"'>x</a>"; });
+### 49 object property returned by obj[key] with data key falling to data
+fetch("/x").then(r=>r.json()).then(d=>{ const L={a:"A"}; L[d.k]=d.v; document.getElementById("out").innerHTML=L.a; });
+### 50 a.href = value through URL constructor string
+fetch("/x").then(r=>r.json()).then(d=>{ const a=document.createElement("a"); a.href=new URL(d.u,location.href); a.click(); });
+### 51 location.href through object property bracket
+fetch("/x").then(r=>r.json()).then(d=>{ location["href"]=d.next; });
+### 52 inner function return picks up outer returns (nested arrow in block skipped)
+function cell(){ const f=()=>{ return ""; }; return window.lastName; }
+fetch("/x").then(r=>r.json()).then(d=>{ window.lastName=d.name; document.getElementById("out").innerHTML=cell(); });
+### 53 text method chain on safe text with arg from data: padStart
+fetch("/x").then(r=>r.json()).then(d=>{ document.getElementById("out").innerHTML="x".padStart(40,d.name); });
+### 54 concat on a string with data
+fetch("/x").then(r=>r.json()).then(d=>{ document.getElementById("out").innerHTML="<b>".concat(d.name); });
+### 55 join with separator from data
+fetch("/x").then(r=>r.json()).then(d=>{ document.getElementById("out").innerHTML=["a","b"].join(d.sep); });
+### 56 tagged template / String.raw
+fetch("/x").then(r=>r.json()).then(d=>{ document.getElementById("out").innerHTML=String.raw`<b>${d.name}</b>`; });
+### 57 ternary without parens after plus
+fetch("/x").then(r=>r.json()).then(d=>{ document.getElementById("out").innerHTML="<b>"+(d.ok?d.name:"")+"</b>"; });
+### 58 comma operator
+fetch("/x").then(r=>r.json()).then(d=>{ document.getElementById("out").innerHTML=(0,d.name); });
+### 59 optional chaining property
+fetch("/x").then(r=>r.json()).then(d=>{ document.getElementById("out").innerHTML="<b>"+d?.name; });
+### 60 new Date(x) with invalid text / toLocaleString
+fetch("/x").then(r=>r.json()).then(d=>{ document.getElementById("out").innerHTML=new Date(d.t).toLocaleString(d.locale,{timeZone:d.tz}); });

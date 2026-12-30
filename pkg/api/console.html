@@ -606,7 +606,6 @@ pre.raw{margin:0;padding:12px;background:var(--panel-2);border:1px solid var(--l
 const $ = s => document.querySelector(s);
 const el = (t, c, txt) => { const e = document.createElement(t); if (c) e.className = c;
   if (txt !== undefined) e.textContent = txt; return e; };
-const esc = s => String(s ?? "");
 
 const state = {
   identity:{}, peers:[], messages:[], byId:new Map(),
@@ -1899,19 +1898,21 @@ document.querySelectorAll("#rfilters .chip").forEach(b =>
 /* ---------------- about ---------------- */
 function about(){
   const d = $("#detail"); d.innerHTML = "";
-  const mk = (title, html) => {
+  /* Each card is text of this page. No value of the node's data is in it:
+     the test of the page fails where HTML is written from a value. */
+  const mk = title => {
     const c = el("div","card"); c.appendChild(el("h2",null,title));
-    const b = el("div","body"); b.innerHTML = html; c.appendChild(b); return c;
+    const b = el("div","body"); c.appendChild(b); d.appendChild(c); return b;
   };
-  d.appendChild(mk("What you are looking at", `
+  mk("What you are looking at").innerHTML = `
     <p style="margin:0 0 9px">This gateway holds the passenger name records and speaks to
     carrier reservation systems over real TCP links. Each carrier here runs its own store and
     its own seat inventory, and answers on its own dialect.</p>
     <dl class="kv">
       <dt>BA, LH</dt><dd>Type B teletype carrying AIRIMP</dd>
       <dt>AA</dt><dd>UN/EDIFACT carrying PADIS PAOREQ/PAORES</dd>
-    </dl>`));
-  d.appendChild(mk("What happens when you book", `
+    </dl>`;
+  mk("What happens when you book").innerHTML = `
     <ol style="margin:0;padding-left:18px">
       <li>The record is written first, with every segment at <code>HN</code> — requested, not
           yet answered. If a link is down the booking still exists.</li>
@@ -1922,8 +1923,8 @@ function about(){
           <code>UC</code> (unable), echoing both record locators.</li>
       <li>The reply lands here, is matched to the record by locator, and moves the segment to
           <code>HK</code>, <code>HL</code> or a refusal.</li>
-    </ol>`));
-  d.appendChild(mk("Things worth trying", `
+    </ol>`;
+  mk("Things worth trying").innerHTML = `
     <ul style="margin:0;padding-left:18px">
       <li>Book class <b>Z</b> — never available, comes back <code>UC</code>.</li>
       <li>Book the same flight repeatedly until seats run out and the answer becomes
@@ -1931,7 +1932,7 @@ function about(){
       <li>Open a received message and press <b>Replay</b> — it is recognised as a duplicate
           and refused rather than booked twice.</li>
       <li>Compare a Type B message with an EDIFACT one: same booking, different wire.</li>
-    </ul>`));
+    </ul>`;
 }
 
 /* ---------------- boot ---------------- */
