@@ -100,6 +100,10 @@ const (
 	partitionOccupiedRetry = time.Hour
 )
 
+// partitionBound is the form of a bound of a daily partition: a moment
+// with its offset from UTC, which each session reads as the same moment.
+const partitionBound = "2006-01-02 15:04:05+00"
+
 // partitionCreateTimeout bounds one attempt at the catalogue. It is
 // detached from the writer's own deadline: a booking has a second, the
 // catalogue may need to scan a default partition for longer than that,
@@ -148,7 +152,12 @@ var errOccupiedDefault = errors.New("the default partition holds rows of that da
 func (s *Postgres) createPartitions(key string, day time.Time, done chan struct{}) {
 	ctx, cancel := context.WithTimeout(context.Background(), partitionCreateTimeout)
 	defer cancel()
-	from, to := day.Format("2006-01-02"), day.AddDate(0, 0, 1).Format("2006-01-02")
+	// A day is a day of UTC, as purge_at is. The bounds say so. A bound
+	// with no zone is read in the time zone of the session: on a server
+	// that keeps another zone the partition of a day then began hours
+	// after the day did, and the rows of the day did not fit it.
+	next := day.AddDate(0, 0, 1)
+	from, to := day.Format(partitionBound), next.Format(partitionBound)
 	// Creating a partition makes the catalogue scan the default partition
 	// for rows of the new range, under a lock that stops every reader of
 	// the table for as long as the scan takes. Look first, under a share
@@ -156,8 +165,8 @@ func (s *Postgres) createPartitions(key string, day time.Time, done chan struct{
 	// creation cannot succeed, and there is no reason to stop the world
 	// to find that out.
 	var occupied bool
-	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM ONLY pnr_default WHERE purge_at >= $1::date AND purge_at < $2::date)
-		OR EXISTS (SELECT 1 FROM ONLY pnr_event_default WHERE purge_at >= $1::date AND purge_at < $2::date)`, from, to).Scan(&occupied)
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM ONLY pnr_default WHERE purge_at >= $1 AND purge_at < $2)
+		OR EXISTS (SELECT 1 FROM ONLY pnr_event_default WHERE purge_at >= $1 AND purge_at < $2)`, day, next).Scan(&occupied)
 	if err == nil && occupied {
 		err = errOccupiedDefault
 	}
@@ -215,29 +224,37 @@ type Retired struct {
 // policy, and a day is a day for everyone in the book.
 func (s *Postgres) RetireBefore(ctx context.Context, cutoff time.Time) (Retired, error) {
 	var out Retired
-	rows, err := s.pool.Query(ctx, `
-		SELECT c.relname, pg_get_expr(c.relpartbound, c.oid)
-		FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid
-		WHERE i.inhparent IN ('pnr'::regclass, 'pnr_event'::regclass)`)
+	var drop []string
+	// The catalogue prints a bound in the time zone of the session, so the
+	// bounds are read in a transaction that keeps UTC. On a server that
+	// keeps a zone with minutes in its offset, the bound has a form that
+	// partitionUpper does not read: its partition was never dropped.
+	err := s.tx(ctx, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SET LOCAL TIME ZONE 'UTC'`); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `
+			SELECT c.relname, pg_get_expr(c.relpartbound, c.oid)
+			FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid
+			WHERE i.inhparent IN ('pnr'::regclass, 'pnr_event'::regclass)`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var name, bound string
+			if err := rows.Scan(&name, &bound); err != nil {
+				return err
+			}
+			upper, ok := partitionUpper(bound)
+			if ok && !upper.After(cutoff) {
+				drop = append(drop, name)
+			}
+		}
+		return rows.Err()
+	})
 	if err != nil {
 		return out, fmt.Errorf("store: retire: %w", err)
-	}
-	type part struct{ name string }
-	var drop []string
-	for rows.Next() {
-		var name, bound string
-		if err := rows.Scan(&name, &bound); err != nil {
-			rows.Close()
-			return out, err
-		}
-		upper, ok := partitionUpper(bound)
-		if ok && !upper.After(cutoff) {
-			drop = append(drop, name)
-		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return out, err
 	}
 	for _, name := range drop {
 		if _, err := s.pool.Exec(ctx, `DROP TABLE IF EXISTS `+pgx.Identifier{name}.Sanitize()); err != nil {
@@ -1336,6 +1353,77 @@ func (s *Postgres) Purge(ctx context.Context, before time.Time) (Purged, error) 
 		return out, fmt.Errorf("store: purge messages: %w", err)
 	}
 	out.Messages = int(tag.RowsAffected())
+	return out, nil
+}
+
+// pruneBatch is the most records that 1 statement of PruneRecords deletes.
+// A test sets it.
+var pruneBatch = 5000
+
+// PruneRecords implements Pruner for this system's view: each record that
+// keep rejects leaves with its events and its queue items. Messages and
+// the records of other systems are not touched.
+//
+// The store reads each record of the system to ask keep about it, and
+// deletes the rejected records row by row. That is the cost of a policy
+// that only the caller knows. Where the policy is a day, RetireBefore
+// drops the day's partitions and reads no record: on a large book call it
+// first, and prune what is left.
+//
+// A record that another writer changes after keep saw it stays, and the
+// next call asks about it again. keep gets its own copy of each record.
+func (s *Postgres) PruneRecords(ctx context.Context, keep func(*pnr.PNR) bool) (Purged, error) {
+	var out Purged
+	var ids []string
+	var versions []int64
+	// The read gives its connection back when it ends, also when keep
+	// does not come back.
+	read := func() error {
+		rows, err := s.pool.Query(ctx, `SELECT state, version FROM pnr WHERE node=$1`, s.node)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			p, err := scanPNRRow(rows)
+			if err != nil {
+				return err
+			}
+			if !keep(p) {
+				ids = append(ids, p.ID)
+				versions = append(versions, p.Version)
+			}
+		}
+		return rows.Err()
+	}
+	if err := read(); err != nil {
+		return out, fmt.Errorf("store: prune: %w", err)
+	}
+	// A batch is 1 statement, and so 1 transaction: its records leave with
+	// their events and their queue items, or none of them leaves.
+	for len(ids) > 0 {
+		n := min(len(ids), pruneBatch)
+		var records, items int
+		err := s.pool.QueryRow(ctx, `
+			WITH gone AS (
+				DELETE FROM pnr p USING unnest($2::text[], $3::bigint[]) AS d(id, version)
+				WHERE p.node=$1 AND p.id=d.id AND p.version=d.version
+				RETURNING p.id
+			), events AS (
+				DELETE FROM pnr_event e USING gone WHERE e.node=$1 AND e.pnr_id=gone.id
+			), items AS (
+				DELETE FROM queue_item q USING gone WHERE q.node=$1 AND q.pnr_id=gone.id
+				RETURNING 1
+			)
+			SELECT (SELECT count(*) FROM gone), (SELECT count(*) FROM items)`,
+			s.node, ids[:n], versions[:n]).Scan(&records, &items)
+		if err != nil {
+			return out, fmt.Errorf("store: prune records: %w", err)
+		}
+		out.Records += records
+		out.QueueItems += items
+		ids, versions = ids[n:], versions[n:]
+	}
 	return out, nil
 }
 

@@ -5,6 +5,34 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
+## v0.1.136 — A book in Postgres prunes by the caller's policy, and a daily partition is a day of UTC
+- `pkg/store`: `Postgres` implements `Pruner`. `PruneRecords` asks the
+  caller's policy about each record of 1 system, and each record that
+  the policy rejects leaves with its events and its queue items.
+  Messages and the records of other systems on the database stay. A
+  record that another writer changes after the policy saw it stays. A
+  host uses it for a retention that is not a day: a system that leaves
+  the platform, a training system that starts each day with an empty
+  book, a record with a later flight that the day's retirement left.
+  Before, `Split.PruneRecords` gave an error for a book in Postgres.
+- `pkg/store`: the cost of `PruneRecords` on Postgres is 1 read of each
+  record of the system, and then 1 statement for each 5,000 records
+  that leave. `RetireBefore` drops the partitions of a day and reads no
+  record. On a large book, retire by day first and prune what is left.
+- `pkg/store`: a daily partition of records and of events is a day of
+  UTC on a server that keeps another time zone. Before, a bound of a
+  partition had no zone, and the server read it in its own. West of UTC
+  the row of a day did not fit the partition of that day: it went to
+  the default partition, the log had "partition could not be created",
+  and `RetireBefore` deleted the day row by row. In a zone with minutes
+  in its offset, such as Asia/Kolkata, `RetireBefore` did not read the
+  bound, and a partition was never dropped. A database in UTC is not
+  changed.
+- `pkg/store`: a database that has partitions with the old bounds keeps
+  them. A row that does not fit a partition goes to the default
+  partition, as before, and `RetireBefore` retires the old partitions
+  and those rows by their days.
+
 ## v0.1.135 — An aircraft has up to 4 cabins, and a passenger with no seat moves up before down
 - `pkg/pnl`: `BuildParts` begins the next part for an item that does not
   fit the room of a part with names in it. Before, the part took the

@@ -182,8 +182,10 @@ append-only with a time-ordered ULID primary key, which suits a range
 partition by `at`. Partitioning also makes retention a `DROP TABLE` rather
 than a `DELETE` that fights vacuum. Retention exists in 2 forms: the
 Postgres store retires records by day (`RetireBefore`, as partitions), and
-the memory store prunes records by a policy the host supplies
-(`store.Pruner`, v0.1.94). The message log has a size cap in memory and a
+each store prunes records by a policy the host supplies (`store.Pruner`:
+the memory store from v0.1.94, the Postgres store from v0.1.136). The
+Postgres store reads each record of the system to ask the policy about
+it. The message log has a size cap in memory and a
 time-based purge on both stores.
 
 ## Instance count

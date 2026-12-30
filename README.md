@@ -695,7 +695,7 @@ PNRs hold passport, address and contact details. `SSR` codes `DOCS`, `DOCA`,
 logs and for parties not entitled to see them. The console redacts them.
 Field-level encryption at rest is **not yet implemented**. Retention exists
 as retirement by day on Postgres (`RetireBefore`) and as a host-supplied
-policy on the memory store (`store.Pruner`). There is no erasure workflow.
+policy on each store (`store.Pruner`). There is no erasure workflow.
 See [docs/roadmap.md](docs/roadmap.md). Do not put production passenger data in
 a deployment until encryption and erasure are implemented.
 

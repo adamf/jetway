@@ -183,8 +183,9 @@ type Pinger interface {
 // store does not know when a record is finished -- its last segment flew,
 // its documents settled, its host's retention ran out -- so the caller
 // says which records to keep and the rest leave with their events and
-// queue items. Messages are not touched. Memory implements it; Postgres
-// retires by day instead (see Retirer).
+// queue items. Messages are not touched. Memory and Postgres implement
+// it. Postgres reads each record of the system to ask about it, and also
+// retires by day with no read (see Retirer).
 type Pruner interface {
 	PruneRecords(ctx context.Context, keep func(*pnr.PNR) bool) (Purged, error)
 }

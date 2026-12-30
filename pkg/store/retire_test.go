@@ -126,3 +126,101 @@ func TestRecordsArePartitionedByRetirementDay(t *testing.T) {
 		t.Errorf("its events should be gone with it: %d", len(evs))
 	}
 }
+
+// A daily partition is a day of UTC on a server that keeps another time
+// zone. A record flies on 26 November 2025, and the grace is 3 days: its
+// retirement day is 29 November, and its row is in the partition of that
+// day. A retirement before 29 November 00:00 UTC drops nothing. A
+// retirement before 30 November 00:00 UTC drops 2 partitions, of the
+// record and of its event, and deletes no row.
+//
+// Until v0.1.136 a bound of a partition had no zone. In Los Angeles the
+// partition of 29 November began at 08:00 UTC: the row did not fit it and
+// went to the default partition, and a retirement deleted it row by row.
+// In Kolkata the catalogue prints a bound with +05:30, which the
+// retirement did not read: the partition was never dropped. In Los
+// Angeles the store also looked for the rows of a day in the default
+// partition from 08:00 UTC, did not see a row of 00:00 UTC, and made a
+// partition that the row's day could not use.
+func TestADailyPartitionIsADayOfUTCInAnyTimeZone(t *testing.T) {
+	dsn := os.Getenv("JETWAY_TEST_DSN")
+	if dsn == "" {
+		t.Skip("JETWAY_TEST_DSN not set")
+	}
+	for _, zone := range []string{"America/Los_Angeles", "Asia/Kolkata", "UTC"} {
+		t.Run(zone, func(t *testing.T) {
+			ctx := context.Background()
+			pg := freshDatabase(t, dsn, "jetway_zone_test")
+			if _, err := pg.pool.Exec(ctx, `ALTER DATABASE jetway_zone_test SET timezone TO '`+zone+`'`); err != nil {
+				t.Fatal(err)
+			}
+			// The connections that are open have the zone of the server.
+			pg.pool.Reset()
+			var now string
+			if err := pg.pool.QueryRow(ctx, `SHOW timezone`).Scan(&now); err != nil || now != zone {
+				t.Fatalf("the session has the time zone %q, want %q: %v", now, zone, err)
+			}
+			if err := MigrateSchema(ctx, pg); err != nil {
+				t.Fatal(err)
+			}
+			wn := pg.Node("WN")
+			day := time.Date(2025, 11, 26, 0, 0, 0, 0, time.UTC)
+			rec := flying("ZONE01", day)
+			if err := wn.CreatePNR(ctx, rec, []Event{{Type: "created"}}); err != nil {
+				t.Fatal(err)
+			}
+			var part string
+			if err := pg.pool.QueryRow(ctx, `SELECT tableoid::regclass::text FROM pnr WHERE id=$1`, rec.ID).Scan(&part); err != nil || part != "pnr_p_20251129" {
+				t.Errorf("the record is in %q, want pnr_p_20251129: %v", part, err)
+			}
+			got, err := pg.RetireBefore(ctx, day.AddDate(0, 0, 3))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != (Retired{}) {
+				t.Errorf("a retirement before the day of the record retired %+v, want nothing", got)
+			}
+			if _, err := wn.GetPNR(ctx, "ZONE01"); err != nil {
+				t.Fatalf("the record went before its day: %v", err)
+			}
+			got, err = pg.RetireBefore(ctx, day.AddDate(0, 0, 4))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := (Retired{Partitions: 2}); got != want {
+				t.Errorf("a retirement after the day of the record retired %+v, want %+v", got, want)
+			}
+			if _, err := wn.GetPNR(ctx, "ZONE01"); !errors.Is(err, ErrNotFound) {
+				t.Errorf("the record is still found after its day: %v", err)
+			}
+			if ev, _ := wn.Events(ctx, rec.ID); len(ev) != 0 {
+				t.Errorf("the record left %d events", len(ev))
+			}
+
+			// The default partition has a row of 4 December 00:00 UTC. A
+			// record that flies on 1 December retires on that day: no
+			// partition can be made for it, the store sees that before it
+			// asks the catalogue, and the record goes to the default
+			// partition.
+			if _, err := pg.pool.Exec(ctx, `INSERT INTO pnr_default (id, record_locator, version, status, created_at, updated_at, state, node, purge_at)
+				VALUES ('STRAY1', 'STRAY1', 1, 'open', now(), now(), '{}', 'WN', $1)`, day.AddDate(0, 0, 8)); err != nil {
+				t.Fatal(err)
+			}
+			if err := wn.CreatePNR(ctx, flying("ZONE02", day.AddDate(0, 0, 5)), []Event{{Type: "created"}}); err != nil {
+				t.Fatal(err)
+			}
+			var made int
+			if err := pg.pool.QueryRow(ctx, `SELECT count(*) FROM pg_class WHERE relname = 'pnr_p_20251204'`).Scan(&made); err != nil || made != 0 {
+				t.Errorf("the store made %d partitions for a day that the default partition has a row of, want 0: %v", made, err)
+			}
+			// It does not look again for an hour: only a retirement
+			// takes the row away.
+			pg.parts.mu.Lock()
+			again := pg.parts.failed["20251204"].Add(partitionRetry)
+			pg.parts.mu.Unlock()
+			if wait := time.Until(again); wait < 50*time.Minute || wait > partitionOccupiedRetry {
+				t.Errorf("the store tries the partition again in %s, want %s", wait.Round(time.Minute), partitionOccupiedRetry)
+			}
+		})
+	}
+}
