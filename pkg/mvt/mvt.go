@@ -197,9 +197,13 @@ func (m *Message) applyLine(line string) bool {
 	// SI swallows the rest of the message as free text and always appears last.
 	if strings.HasPrefix(line, "SI ") || line == "SI" {
 		text := strings.TrimSpace(strings.TrimPrefix(line, "SI"))
-		if m.SI == "" {
+		// Each line was added to a new copy of the text, and the time went
+		// with the square of the lines. A Type B message is 4 KB, so the
+		// text of a message that is longer than that is cut there.
+		switch {
+		case m.SI == "":
 			m.SI = text
-		} else {
+		case len(m.SI) < MaxSI:
 			m.SI += "\n" + text
 		}
 		return true
@@ -366,3 +370,7 @@ func allUpper(s string) bool {
 	}
 	return s != ""
 }
+
+// MaxSI is where the supplementary information of a message is cut: the
+// size of a Type B message.
+const MaxSI = 4096

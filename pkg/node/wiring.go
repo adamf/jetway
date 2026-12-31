@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"time"
 
 	"github.com/adamf/jetway/pkg/config"
@@ -270,7 +271,7 @@ func (n *Node) dialLink(p config.Peer) (egress.Sender, error) {
 // Handler is the ingress callback: it is what turns bytes off a link into a
 // stored, parsed, applied message.
 func (n *Node) Handler() ingress.Handler {
-	gw, sp := n.Gateway, n.Spool
+	sp := n.Spool
 	return func(ctx context.Context, m ingress.Message) (ingress.Receipt, error) {
 		start := time.Now()
 		defer func() {
@@ -292,7 +293,7 @@ func (n *Node) Handler() ingress.Handler {
 			return ingress.Receipt{ID: e.ID}, nil
 		}
 
-		res, err := gw.IngestWith(ctx, m.Peer, m.Raw, gateway.IngestOptions{
+		res, err := n.ingest(ctx, m.Peer, m.Raw, gateway.IngestOptions{
 			Transport: m.Transport, Remote: m.Remote,
 			HoldReply: m.Synchronous, FromFile: m.FromFile,
 		})
@@ -303,9 +304,29 @@ func (n *Node) Handler() ingress.Handler {
 	}
 }
 
+// ErrPanicked is the error of a message whose handling panicked.
+var ErrPanicked = errors.New("node: the handling of a message panicked")
+
+// ingest gives 1 message to the gateway, and gives a panic of the
+// handling back as ErrPanicked. A node reads each link on a goroutine of
+// its own, and a panic that nothing recovers ends the process: 1 message
+// of 1 partner then stops the node for each partner. The link of the
+// message closes, as for each message that is not accepted.
+func (n *Node) ingest(ctx context.Context, peer string, raw []byte, opts gateway.IngestOptions) (res *gateway.Result, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			metrics.Counter("jetway_ingest_panics_total", "messages whose handling panicked", metrics.Labels{"transport": opts.Transport})
+			n.Log.Error("the handling of a message panicked", "peer", peer, "transport", opts.Transport, "bytes", len(raw),
+				"panic", fmt.Sprint(r), "stack", string(debug.Stack()))
+			res, err = nil, fmt.Errorf("%w: %v", ErrPanicked, r)
+		}
+	}()
+	return n.Gateway.IngestWith(ctx, peer, raw, opts)
+}
+
 // drainSpool moves spooled messages into the pipeline.
 func (n *Node) drainSpool(ctx context.Context, interval time.Duration) {
-	sp, gw, log := n.Spool, n.Gateway, n.Log
+	sp, log := n.Spool, n.Log
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
@@ -323,9 +344,23 @@ func (n *Node) drainSpool(ctx context.Context, interval time.Duration) {
 				log.Error("could not read a spooled message", "id", id, "err", err)
 				continue
 			}
-			if _, err := gw.IngestWith(ctx, e.Peer, e.Raw, gateway.IngestOptions{
+			_, err = n.ingest(ctx, e.Peer, e.Raw, gateway.IngestOptions{
 				Transport: e.Transport, Remote: "spool",
-			}); err != nil {
+			})
+			if errors.Is(err, ErrPanicked) {
+				// The message is not one that a later try accepts. It leaves
+				// the queue, or each sweep and each start of the node meets it
+				// again. Its bytes are kept beside the queue for a person.
+				if qerr := sp.Quarantine(id); qerr != nil {
+					log.Error("could not set a spooled message aside", "id", id, "err", qerr)
+					break
+				}
+				log.Error("a spooled message made the pipeline panic: it is set aside in the spool's directory poison",
+					"id", id, "peer", e.Peer, "bytes", len(e.Raw), "err", err)
+				progress = true
+				continue
+			}
+			if err != nil {
 				// The store is still unhappy. Leave the entry where it is; the
 				// bytes are safe and the next sweep tries again.
 				log.Warn("spooled message not yet accepted, will retry",

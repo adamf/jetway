@@ -349,6 +349,9 @@ func Parse(text string) (*Message, error) {
 	for _, f := range head[2:] {
 		if strings.HasPrefix(f, "PART") {
 			if n, err := strconv.Atoi(f[4:]); err == nil {
+				if n < 1 || n > MaxParts {
+					return nil, fmt.Errorf("pnl: part %d is not from 1 to %d", n, MaxParts)
+				}
 				m.Part = n
 			}
 		}
@@ -455,7 +458,10 @@ func parseName(t string) (Name, error) {
 	if i == 0 {
 		return Name{}, fmt.Errorf("pnl: name item %q lacks its party count", t)
 	}
-	party, _ := strconv.Atoi(head[:i])
+	party, err := strconv.Atoi(head[:i])
+	if err != nil || party > MaxParty {
+		return Name{}, fmt.Errorf("pnl: name item %.40q has a party count over %d", t, MaxParty)
+	}
 	parts := strings.Split(head[i:], "/")
 	n := Name{Party: party, Surname: parts[0]}
 	if n.Surname == "" {
@@ -574,3 +580,13 @@ func splitElements(rest string) []string {
 	}
 	return out
 }
+
+// MaxParty is the most passengers that 1 name item of a list stands for,
+// and MaxParts the highest part number of a list. A count is 2 digits
+// and a part number 3. The departure control makes 1 passenger for each
+// of a party and looks at each part below the last: before v0.1.143 a
+// list of 87 bytes with a count of 20 digits used the memory of the node.
+const (
+	MaxParty = 99
+	MaxParts = 999
+)

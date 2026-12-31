@@ -796,8 +796,7 @@ func ParsePSM(text string) (*PSM, error) {
 			cur.Services = append(cur.Services, SSR{Code: code, Text: rest})
 		case indented && cur != nil && len(cur.Services) > 0:
 			// A service text wrapped onto a second line.
-			n := len(cur.Services)
-			cur.Services[n-1].Text = strings.TrimSpace(cur.Services[n-1].Text + " " + t)
+			cur.moreServiceText(t)
 		case psmRecapRe.MatchString(t):
 			closeGroup()
 			sm := psmRecapRe.FindStringSubmatch(t)
@@ -818,9 +817,7 @@ func ParsePSM(text string) (*PSM, error) {
 		default:
 			if cur != nil {
 				// Continuation of a long service text.
-				if n := len(cur.Services); n > 0 {
-					cur.Services[n-1].Text = strings.TrimSpace(cur.Services[n-1].Text + " " + t)
-				}
+				cur.moreServiceText(t)
 				continue
 			}
 			return nil, fmt.Errorf("dcs: PSM line %q not understood", t)
@@ -945,4 +942,20 @@ func ParseETL(text string) (*ETL, error) {
 		}
 	}
 	return nil, fmt.Errorf("dcs: ETL has no END line")
+}
+
+// maxServiceText is where the text of 1 service of a PSM is cut: the
+// size of a Type B message.
+const maxServiceText = 4096
+
+// moreServiceText adds a line to the text of the passenger's last
+// service, while the text is under maxServiceText. Each line was added
+// to a new copy of the text, and the time went with the square of the
+// lines: 40,000 lines of 80 KB took 3 s and allocated 1.6 GiB.
+func (p *PSMPassenger) moreServiceText(line string) {
+	n := len(p.Services)
+	if n == 0 || len(p.Services[n-1].Text) >= maxServiceText {
+		return
+	}
+	p.Services[n-1].Text = strings.TrimSpace(p.Services[n-1].Text + " " + line)
 }

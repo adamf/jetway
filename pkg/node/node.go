@@ -107,6 +107,17 @@ type Options struct {
 // Listeners bind here, so a port conflict or an unreadable certificate fails
 // at build time rather than later in a goroutine where it reads as silence.
 func Build(ctx context.Context, cfg *config.Config, log *slog.Logger, opts Options) (*Node, error) {
+	// An admin token that names a variable of the environment is the
+	// value of that variable. A variable that is not set gave an empty
+	// token, an empty token is an API with no guard, and the warning of
+	// an open console read the text of the configuration and said
+	// nothing. A node with such a configuration does not start.
+	adminToken := cfg.HTTP.AdminToken
+	if strings.HasPrefix(adminToken, "$") {
+		if adminToken = os.Getenv(cfg.HTTP.AdminToken[1:]); adminToken == "" {
+			return nil, fmt.Errorf("http.admin_token names the variable %s, which is not set or is empty: the API would have no guard", cfg.HTTP.AdminToken[1:])
+		}
+	}
 	st := opts.Store
 	var err error
 	if st == nil {
@@ -196,16 +207,11 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger, opts Optio
 		}
 		n.API = &api.Server{
 			Gateway: n.Gateway, Store: st, Bus: n.Bus, Log: log, Ground: ground,
-			Ops:     n.Ops,
-			Extend:  opts.ExtendAPI,
-			Console: cfg.HTTP.Console,
-			Metrics: cfg.HTTP.Metrics,
-			AdminToken: func() string {
-				if t := cfg.HTTP.AdminToken; strings.HasPrefix(t, "$") {
-					return os.Getenv(t[1:])
-				}
-				return cfg.HTTP.AdminToken
-			}(),
+			Ops:        n.Ops,
+			Extend:     opts.ExtendAPI,
+			Console:    cfg.HTTP.Console,
+			Metrics:    cfg.HTTP.Metrics,
+			AdminToken: adminToken,
 			Ready: func(ctx context.Context) error {
 				if cfg.Lease.Enabled && !n.Holding() {
 					return fmt.Errorf("standing by: %s is held elsewhere", cfg.Identity.Designator)

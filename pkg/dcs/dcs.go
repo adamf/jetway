@@ -932,7 +932,7 @@ func (f *Flight) applyPNL(m *pnl.Message, now time.Time) error {
 	}
 	if m.Final {
 		f.Complete = true
-		for i := 1; i < m.Part; i++ {
+		for i := 1; i < min(m.Part, pnl.MaxParts+1); i++ {
 			if !f.PartsSeen[i] {
 				f.alert(now, "pnl_part_missing", fmt.Sprintf("PNL part %d never arrived", i))
 			}
@@ -982,7 +982,13 @@ func partyKey(n pnl.Name) string {
 func elementValue(elements []string, prefix string) string {
 	for _, e := range elements {
 		if strings.HasPrefix(e, prefix) {
-			return strings.Fields(strings.TrimPrefix(e, prefix))[0]
+			// An element with its prefix and no value has no value. Before
+			// v0.1.143 the index of the first field was out of range, and
+			// 1 name list with the element ".L/" ended the process.
+			if f := strings.Fields(strings.TrimPrefix(e, prefix)); len(f) > 0 {
+				return f[0]
+			}
+			return ""
 		}
 	}
 	return ""
@@ -1019,6 +1025,9 @@ func (f *Flight) addNames(g pnl.Group, n pnl.Name, now time.Time) {
 	if party <= 0 {
 		party = max(1, len(n.Givens))
 	}
+	// The parser refuses a count over pnl.MaxParty. A list that a program
+	// made is held to the same count here.
+	party = min(party, max(pnl.MaxParty, len(n.Givens)))
 	givens := n.Givens
 	for len(givens) < party {
 		// A party count larger than the names given happens on lists that
@@ -1334,7 +1343,7 @@ func (s *Station) ApplyBagReport(ctx context.Context, m *baggage.Message) (*Flig
 	}
 	var unknown []string
 	for _, t := range m.Tags {
-		count := max(1, t.Count)
+		count := min(max(1, t.Count), baggage.MaxTagCount)
 		for i := 0; i < count; i++ {
 			tag := bumpTag(t.Number, i)
 			if !f.markLoaded(tag) {

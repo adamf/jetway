@@ -221,6 +221,19 @@ func (r *BookingRequest) validate(now time.Time) error {
 		case len(s.Board) != 3 || len(s.Off) != 3:
 			return fmt.Errorf("segment %d: board and off points must be three-letter codes", i+1)
 		}
+		// Each field of a segment goes into a line of the message that
+		// asks the carrier for the seats. A field with a line break made
+		// more lines of that message, under this node's own origin: a
+		// second segment, a locator, a remark that this node did not
+		// check, record or price. A field of a segment is letters and
+		// digits.
+		for what, v := range map[string]string{"carrier": s.Carrier, "flight number": s.FlightNum, "booking class": s.Class, "board point": s.Board, "off point": s.Off} {
+			if strings.IndexFunc(v, func(r rune) bool {
+				return !(r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9')
+			}) >= 0 {
+				return fmt.Errorf("segment %d: the %s is letters and digits", i+1, what)
+			}
+		}
 		if _, err := pnr.ResolveDate(s.Date, now); err != nil {
 			return fmt.Errorf("segment %d: %w", i+1, err)
 		}

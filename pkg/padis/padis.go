@@ -298,7 +298,9 @@ func handleRPI(p *pnr.PNR, seg edifact.Segment, st *State, opts ApplyOptions) ([
 	if st.LastSegment == nil {
 		return nil, false
 	}
-	if q, err := strconv.Atoi(seg.Value(0)); err == nil && q > 0 {
+	// A quantity is 3 digits at the most. A larger one is not read: the
+	// request then asks for the seats of its names, as with no quantity.
+	if q, err := strconv.Atoi(seg.Value(0)); err == nil && q > 0 && q <= MaxSeats {
 		st.LastSegment.Seats = q
 	}
 	code := rescode.ActionCode(strings.ToUpper(seg.Value(1)))
@@ -486,3 +488,7 @@ func contactType(text string) string {
 	}
 	return "other"
 }
+
+// MaxSeats is the most seats that 1 request asks for: a quantity is 3
+// digits.
+const MaxSeats = 999

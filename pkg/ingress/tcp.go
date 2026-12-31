@@ -428,7 +428,7 @@ func readHello(conn net.Conn, r *bufio.Reader, f framer) (transport.Hello, error
 	if err := conn.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
 		return hello, err
 	}
-	raw, err := f.ReadFrame(r)
+	raw, err := helloFramer(f).ReadFrame(r)
 	if err != nil {
 		return hello, fmt.Errorf("reading the hello frame: %w", err)
 	}
@@ -596,4 +596,32 @@ func (t *TCP) Close() error {
 		return t.ln.Close()
 	}
 	return nil
+}
+
+// maxHelloBytes is the bound of the hello frame. A hello is a name, a
+// role, a format and a token: about 100 bytes.
+const maxHelloBytes = 4096
+
+// helloFramer is the listener's framing with the bound of a hello. The
+// hello comes before the listener knows who sends it. With the bound of
+// a message, 4 bytes of a stranger made the listener allocate 4 MiB and
+// keep it for the 10 seconds that a hello may take, on each connection.
+func helloFramer(f framer) framer {
+	switch v := f.(type) {
+	case transport.LengthPrefix:
+		v.Max = maxHelloBytes
+		return v
+	case *transport.LengthPrefix:
+		c := *v
+		c.Max = maxHelloBytes
+		return c
+	case transport.Sentinel:
+		v.Max = maxHelloBytes
+		return v
+	case *transport.Sentinel:
+		c := *v
+		c.Max = maxHelloBytes
+		return c
+	}
+	return f
 }

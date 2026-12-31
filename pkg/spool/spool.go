@@ -226,6 +226,26 @@ func (s *Spool) Done(id string) error {
 	return err
 }
 
+// Quarantine takes an entry out of the queue and keeps its file in the
+// directory poison beside it. It is for a message that the pipeline
+// cannot handle at all: the drain does not meet it again, and a person
+// can read it.
+func (s *Spool) Quarantine(id string) error {
+	poison := filepath.Join(s.dir, "poison")
+	if err := os.MkdirAll(poison, 0o700); err != nil {
+		return fmt.Errorf("spool: create %s: %w", poison, err)
+	}
+	if err := os.Rename(filepath.Join(s.pending, id+".json"), filepath.Join(poison, id+".json")); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	if s.count > 0 {
+		s.count--
+	}
+	s.mu.Unlock()
+	return nil
+}
+
 // Retry rewrites an entry with an incremented attempt count, so that a message
 // failing repeatedly is visible rather than silently spinning.
 func (s *Spool) Retry(e Entry) error {

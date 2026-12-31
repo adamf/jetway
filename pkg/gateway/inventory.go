@@ -126,10 +126,13 @@ func (inv *Inventory) Decide(ctx context.Context, p *pnr.PNR, peer *Peer) (map[s
 		}
 		cap := inv.capacityFor(s)
 		switch {
-		case inv.sold[key]+s.Seats <= cap:
+		// The seats that are left are compared with the seats that are
+		// asked. A sum of the seats sold and the seats asked goes below 0
+		// for a request of many seats, and such a request was confirmed.
+		case s.Seats <= cap-inv.sold[key]:
 			inv.sold[key] += s.Seats
 			out[s.Key()] = confirm
-		case inv.waitlisted[key]+s.Seats <= inv.WaitlistCapacity:
+		case s.Seats <= inv.WaitlistCapacity-inv.waitlisted[key]:
 			inv.waitlisted[key] += s.Seats
 			// US: unable to confirm, but the passenger is now waitlisted.
 			out[s.Key()] = "US"

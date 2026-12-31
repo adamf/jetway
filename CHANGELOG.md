@@ -5,6 +5,73 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
+## v0.1.143 — A security fix: 1 message does not end a node, a count of a message has a bound, and a request for seats does not go below 0
+- `pkg/dcs`, `pkg/node`, `pkg/spool`: this is a security fix. A passenger
+  name list of 86 bytes ended the process. A name with the element `.L/`
+  and no locator after it made an index out of range in the departure
+  control, and no code of a node recovered a panic. A node reads each
+  link on a goroutine of its own, so 1 message of 1 partner stopped the
+  node for each partner. With the spool, which is on by default, the
+  list was acknowledged first, and the drain met it again at each start.
+  The element is now read as no locator. A node gives a panic in the
+  handling of 1 message back as the error `node.ErrPanicked`: the link
+  of the message closes, as for each message that is not accepted, and
+  the counter `jetway_ingest_panics_total` counts it. The drain of the
+  spool moves such a message to the directory `poison` beside the queue
+  with `Spool.Quarantine`, logs it, and handles the next message.
+- `pkg/pnl`, `pkg/baggage`, `pkg/iatci`, `pkg/dcs`: a count of a message
+  has the bound of its digits. The party of a name item is 99 at the
+  most (`pnl.MaxParty`), the part number of a list 999 (`pnl.MaxParts`),
+  the count of a tag element 999 (`baggage.MaxTagCount`), and the pieces
+  and the weight of a passenger's bags 99 and 9,999 (`iatci.MaxPieces`,
+  `iatci.MaxWeight`). Before, the departure control made 1 passenger, 1
+  alert or 1 bag for each of a count with no limit: a list of 87 bytes
+  with the name item `100000SMITH/JOHN` made 100,000 passengers and
+  allocated 217 MiB, and a count of 20 digits was read as the largest
+  integer. A list or a bag message with a count over its bound is not
+  parsed. Pieces or a weight over the bound are read as none. The
+  station holds a list that a program made to the same bounds.
+- `pkg/gateway`, `pkg/inventory`, `pkg/padis`: a request for more seats
+  than an integer can add to the seats sold was confirmed, and each
+  later request after it. The inventory compared the sum of the seats
+  sold and the seats asked with the capacity, and the sum went below 0:
+  an EDIFACT request with the quantity 9223372036854775807 on a flight
+  of 5 seats came back `HK`. The inventory now compares the seats that
+  are left with the seats that are asked. A quantity of an EDIFACT
+  request over 999 (`padis.MaxSeats`) is not read.
+- `pkg/ingress`: the hello frame has a bound of 4 KiB. Before, a hello
+  listener read it with the bound of a message. A stranger with no
+  token sent 4 bytes, and the listener allocated 4 MiB and kept it for
+  the 10 seconds that a hello may take, on each connection.
+- `pkg/mvt`, `pkg/dcs`: the supplementary information of a movement
+  message and the text of a service of a passenger service message are
+  cut at 4,096 bytes, the size of a Type B message. Each line was added
+  to a new copy of the text: a movement message of 400 KB took 21 s and
+  allocated 6.4 GiB.
+- `pkg/node`: a node whose `http.admin_token` names a variable of the
+  environment that is not set, or is empty, does not start. Before, the
+  token was empty, the API had no guard, and the warning of an open
+  console was not logged, because it read the text of the configuration.
+- `pkg/gateway`: the carrier, the flight number, the booking class and
+  the 2 points of a booked segment are letters and digits. Before, a
+  flight number with line breaks in it, in an NDC order or in a request
+  to `POST /api/book`, made more lines of the Type B sell that the node
+  sent to the carrier: a second segment, a locator, a remark.
+- What a user of an older version does. Upgrade: a partner that can
+  send 1 Type B message to a node with a departure control can stop it.
+  A node that was stopped by such a message and has a spool starts
+  with this version, and the message is then in `spool/poison`. An
+  alert on the depth of the spool does not count that directory: look
+  at it, or at `jetway_ingest_panics_total`. A partner that sends a
+  name item with a party over 99, a part over 999 or a tag count over
+  999 has its message refused. A configuration with `admin_token:
+  $NAME` needs the variable set before the node starts. A seller that
+  sent a flight number with a space or a hyphen sends it without.
+- Not in this version. A switch still sends 1 copy of a message for
+  each address with no limit, the apply step of a sell is still
+  quadratic in its segments, and the MATIP listener has no limit of
+  connections. docs/security.md of wholesky has the list.
+
 ## v0.1.142 — A class that is forced open sells to the authorised capacity of its cabin and not past it
 
 - `pkg/inventory`: a request is not confirmed over the authorised

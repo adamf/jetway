@@ -116,7 +116,7 @@ func (s *Station) ThroughCheckIn(ctx context.Context, req ThroughRequest) (*Thro
 			continue
 		}
 		areq := AcceptRequest{PassengerID: pid, Seat: tp.SeatWant, Inbound: &req.Inbound}
-		if tp.BagPieces > 0 {
+		if tp.BagPieces > 0 && tp.BagPieces <= maxThroughPieces {
 			// Connecting bags were tagged by the delivering carrier; the
 			// weight rides with the passenger for the load, the tags are
 			// theirs. Split the weight evenly across the pieces declared.
@@ -235,3 +235,8 @@ func findListed(fl *Flight, locator, surname, given string) int {
 	}
 	return 0
 }
+
+// maxThroughPieces is the most bags of 1 passenger in a through check-in
+// that the station makes bags for: 2 digits, as the message has. A
+// request with more is accepted with no bag.
+const maxThroughPieces = 99

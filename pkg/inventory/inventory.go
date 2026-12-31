@@ -363,7 +363,7 @@ func (inv *Inventory) Decide(ctx context.Context, p *pnr.PNR, peer *gateway.Peer
 		// The class ladder closes a class before the cabin is full: a
 		// closed class is unable, not waitlisted, because the seats exist
 		// and are being held for a higher fare.
-		if !opened && inv.sold[key]+s.Seats <= limit {
+		if !opened && s.Seats <= limit-inv.sold[key] {
 			class := s.Class
 			if as, ok := nestAs[s.Key()]; ok {
 				class = as
@@ -383,11 +383,11 @@ func (inv *Inventory) Decide(ctx context.Context, p *pnr.PNR, peer *gateway.Peer
 			confirm = forced
 		}
 		switch {
-		case inv.sold[key]+s.Seats <= limit:
+		case s.Seats <= limit-inv.sold[key]:
 			inv.sold[key] += s.Seats
 			inv.addClass(key, strings.ToUpper(s.Class), s.Seats)
 			out[s.Key()] = confirm
-		case inv.waitlisted[key]+s.Seats <= inv.waitlistFor(seats):
+		case s.Seats <= inv.waitlistFor(seats)-inv.waitlisted[key]:
 			inv.waitlisted[key] += s.Seats
 			out[s.Key()] = "US"
 		default:

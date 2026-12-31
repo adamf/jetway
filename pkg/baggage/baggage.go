@@ -214,6 +214,9 @@ func parseTag(ln string) (Tag, error) {
 		if _, err := fmt.Sscanf(body[i+1:], "%d", &count); err != nil {
 			return Tag{}, fmt.Errorf("baggage: tag element %q has an unreadable count", ln)
 		}
+		if count < 0 || count > MaxTagCount {
+			return Tag{}, fmt.Errorf("baggage: tag element %.40q has a count that is not from 0 to %d", ln, MaxTagCount)
+		}
 		return Tag{Number: body[:i], Count: count}, nil
 	}
 	if len(body) == 13 {
@@ -228,3 +231,7 @@ func parseTag(ln string) (Tag, error) {
 	}
 	return Tag{}, fmt.Errorf("baggage: tag element %q is not a licence plate", ln)
 }
+
+// MaxTagCount is the most tags that 1 tag element stands for: the count
+// is 3 digits. A receiver makes 1 tag for each.
+const MaxTagCount = 999

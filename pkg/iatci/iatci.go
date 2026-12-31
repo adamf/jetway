@@ -380,8 +380,11 @@ func ParseDCQCKI(m edifact.Message) (*CheckInRequest, error) {
 			if cur == nil {
 				continue
 			}
-			cur.Pieces, _ = strconv.Atoi(seg.Get(0, 0))
-			cur.Weight, _ = strconv.Atoi(seg.Get(0, 1))
+			// A count that is not a number of pieces or of kilograms that
+			// a passenger can check is read as none. A receiver makes 1 bag
+			// for each piece.
+			cur.Pieces = countUpTo(seg.Get(0, 0), MaxPieces)
+			cur.Weight = countUpTo(seg.Get(0, 1), MaxWeight)
 			cur.Tags = parseTags(seg.Elem(3))
 		case "PSI":
 			if cur == nil {
@@ -502,8 +505,11 @@ func ParseDCRCKA(m edifact.Message) (*CheckInResponse, error) {
 			if cur == nil {
 				continue
 			}
-			cur.Pieces, _ = strconv.Atoi(seg.Get(0, 0))
-			cur.Weight, _ = strconv.Atoi(seg.Get(0, 1))
+			// A count that is not a number of pieces or of kilograms that
+			// a passenger can check is read as none. A receiver makes 1 bag
+			// for each piece.
+			cur.Pieces = countUpTo(seg.Get(0, 0), MaxPieces)
+			cur.Weight = countUpTo(seg.Get(0, 1), MaxWeight)
 			cur.Tags = parseTags(seg.Elem(3))
 		case "WAD":
 			if cur != nil {
@@ -532,3 +538,19 @@ const (
 	ErrFlightDeparted  = "97"
 	ErrNotSupported    = "702"
 )
+
+// MaxPieces and MaxWeight bound the bags of 1 passenger in a message:
+// 2 digits of pieces and 4 of kilograms.
+const (
+	MaxPieces = 99
+	MaxWeight = 9999
+)
+
+// countUpTo reads a count from 0 to max, and 0 for any other text.
+func countUpTo(s string, max int) int {
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 0 || n > max {
+		return 0
+	}
+	return n
+}
