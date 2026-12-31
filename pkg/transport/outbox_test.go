@@ -137,15 +137,13 @@ func TestLinkPressureSaysHowFullTheLinksAre(t *testing.T) {
 	before := LinkPressure()
 	release := make(chan struct{})
 	taken := make(chan struct{}, 16)
-	o := NewOutbox(8, func(raw []byte) error { taken <- struct{}{}; <-release; return nil }, func(error) {})
-	o.Peer, o.NoWait = "the full one", true
+	o := NewOutboxFor("the full one", true, 8, func(raw []byte) error { taken <- struct{}{}; <-release; return nil }, func(error) {})
 	// The writer takes 1 frame and waits in the write; 8 more fill the queue.
 	if err := o.Send([]byte("x")); err != nil {
 		t.Fatal(err)
 	}
 	<-taken
-	quiet := NewOutbox(8, func(raw []byte) error { return nil }, func(error) {})
-	quiet.Peer = "the quiet one"
+	quiet := NewOutboxFor("the quiet one", false, 8, func(raw []byte) error { return nil }, func(error) {})
 	for i := 0; i < 6; i++ {
 		if err := o.Send([]byte("x")); err != nil {
 			t.Fatalf("send %d: %v", i, err)

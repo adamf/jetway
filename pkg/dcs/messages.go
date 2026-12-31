@@ -124,6 +124,10 @@ const linesPerPart = 50
 type block struct {
 	head []string
 	body []string
+	// starts reports whether a line of the body begins an item: a line
+	// and the lines under it that a part does not divide. With nil, a
+	// line begins an item when it does not begin with a space.
+	starts func(line string) bool
 }
 
 // paginate renders a list message in parts. When a block will not fit it is
@@ -163,12 +167,18 @@ func paginate(kind Kind, header string, blocks []block) []string {
 			flush(false)
 		}
 		enter(b)
-		// An item is a line and the lines that it folds onto, which begin
-		// with a space. A part ends between 2 items: one that began with
-		// a fold had no item to add it to.
+		// An item is a line and the lines under it: the lines that it
+		// folds onto, which begin with a space, or for a block that says
+		// so each line to the next that begins an item. A part ends
+		// between 2 items: one that began inside an item had no item to
+		// add its lines to.
+		starts := b.starts
+		if starts == nil {
+			starts = func(line string) bool { return !strings.HasPrefix(line, " ") }
+		}
 		for i := 0; i < len(b.body); {
 			n := 1
-			for i+n < len(b.body) && strings.HasPrefix(b.body[i+n], " ") {
+			for i+n < len(b.body) && !starts(b.body[i+n]) {
 				n++
 			}
 			if len(cur)+n > linesPerPart-1 {
@@ -637,7 +647,15 @@ func BuildPSM(f *Flight) []string {
 			}
 		}
 		sort.Strings(codes)
-		b := block{head: []string{fmt.Sprintf("-%s %dPAX/%dSSR", dest, len(pax), total)}}
+		// The counts of the destination are 1 block, and each class is a
+		// block under the destination with the class line in its head:
+		// a part that begins inside a class has the destination and the
+		// class above its first name. A passenger is 1 item: the name,
+		// the connection and the services. Until v0.1.141 the class line
+		// was in the body and the connection was an item of its own, so a
+		// part could begin with a connection, which no reader takes.
+		recap := fmt.Sprintf("-%s %dPAX/%dSSR", dest, len(pax), total)
+		b := block{head: []string{recap}}
 		g := []string{}
 		for _, code := range codes {
 			ln := code
@@ -646,6 +664,8 @@ func BuildPSM(f *Flight) []string {
 			}
 			g = append(g, ln)
 		}
+		b.body = g
+		blocks = append(blocks, b)
 		for _, c := range comps {
 			var inComp []*Passenger
 			n := 0
@@ -656,10 +676,11 @@ func BuildPSM(f *Flight) []string {
 				}
 			}
 			if len(inComp) == 0 {
-				g = append(g, fmt.Sprintf("%s CLASS NIL", c))
+				blocks = append(blocks, block{head: []string{recap, fmt.Sprintf("%s CLASS NIL", c)}})
 				continue
 			}
-			g = append(g, fmt.Sprintf("%s CLASS %dPAX/%dSSR", c, len(inComp), n))
+			g := []string{}
+			class := block{head: []string{recap, fmt.Sprintf("%s CLASS %dPAX/%dSSR", c, len(inComp), n)}, starts: psmNameRe.MatchString}
 			sort.Slice(inComp, func(i, j int) bool {
 				return inComp[i].Surname+inComp[i].Given < inComp[j].Surname+inComp[j].Given
 			})
@@ -684,9 +705,9 @@ func BuildPSM(f *Flight) []string {
 					g = append(g, ln)
 				}
 			}
+			class.body = g
+			blocks = append(blocks, class)
 		}
-		b.body = g
-		blocks = append(blocks, b)
 	}
 	return paginate(KindPSM, header, blocks)
 }

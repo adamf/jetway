@@ -43,6 +43,9 @@ var (
 // stall.
 type Outbox struct {
 	// Peer labels the link's metrics: queue depth and congestion per peer.
+	// NewOutboxFor sets it. LinkPressure names an outbox by the label that
+	// it was made with: a write to Peer after that changes the label of
+	// the metrics and not the name that LinkPressure gives.
 	Peer string
 	// NoWait makes a full queue an immediate ErrCongested rather than a
 	// wait. A node that relays -- a switch -- sets it on every link: its
@@ -52,6 +55,12 @@ type Outbox struct {
 	// congestion belongs to the store-and-forward router, which retries,
 	// not to the reader, which must keep reading.
 	NoWait bool
+
+	// label is Peer as it was when the outbox was made. LinkPressure
+	// reads it and not Peer: an owner can write Peer after the outbox is
+	// in the list of the live outboxes, and another goroutine reads that
+	// list at any moment.
+	label string
 
 	write func(raw []byte) error
 	q     chan []byte
@@ -99,7 +108,7 @@ func LinkPressure() Pressure {
 		o := k.(*Outbox)
 		p.Links++
 		if d := len(o.q); d > p.Deepest || p.Size == 0 {
-			p.Deepest, p.Size, p.Peer = d, cap(o.q), o.Peer
+			p.Deepest, p.Size, p.Peer = d, cap(o.q), o.label
 		}
 		return true
 	})
@@ -109,11 +118,30 @@ func LinkPressure() Pressure {
 // NewOutbox starts the writer. write puts one frame on the wire, deadline
 // included; when it fails, the outbox closes and onFail runs once, which
 // is where the owner closes the connection so its reader ends too.
+//
+// The outbox has no label and waits when its queue is full. An owner that
+// wants a label for LinkPressure and the metrics, or a queue that refuses
+// at once, uses NewOutboxFor.
 func NewOutbox(depth int, write func(raw []byte) error, onFail func(err error)) *Outbox {
+	return NewOutboxFor("", false, depth, write, onFail)
+}
+
+// NewOutboxFor is NewOutbox with the label of the peer and the rule of a
+// full queue (NoWait), both set before another goroutine can see the
+// outbox.
+//
+// Until v0.1.141 an owner made the outbox and then wrote Peer and NoWait.
+// The outbox was in the list that LinkPressure reads from the moment that
+// it was made, so a goroutine that read the pressure of the links while a
+// link came up read Peer while the owner wrote it. A program that reads
+// the pressure 4 times a second met it seldom. A program in which each
+// carrier reads it before each broadcast met it in each run under the
+// race detector.
+func NewOutboxFor(peer string, noWait bool, depth int, write func(raw []byte) error, onFail func(err error)) *Outbox {
 	if depth <= 0 {
 		depth = OutboxDepth
 	}
-	o := &Outbox{write: write, q: make(chan []byte, depth), stop: make(chan struct{})}
+	o := &Outbox{Peer: peer, NoWait: noWait, label: peer, write: write, q: make(chan []byte, depth), stop: make(chan struct{})}
 	live.Store(o, struct{}{})
 	go func() {
 		for {

@@ -77,7 +77,7 @@ func newLinkDepth(peer, format string, conn net.Conn, r *bufio.Reader, framer Fr
 		depth = OutboxDepth
 	}
 	l := &Link{Peer: peer, Format: format, conn: conn, r: r, framer: framer, log: log}
-	l.out = NewOutbox(depth, func(raw []byte) error {
+	l.out = NewOutboxFor(peer, false, depth, func(raw []byte) error {
 		if err := conn.SetWriteDeadline(time.Now().Add(30 * time.Second)); err != nil {
 			return err
 		}
@@ -86,7 +86,6 @@ func newLinkDepth(peer, format string, conn net.Conn, r *bufio.Reader, framer Fr
 		log.Warn("link write failed; closing", "peer", peer, "err", err)
 		l.Close()
 	})
-	l.out.Peer = peer
 	return l
 }
 

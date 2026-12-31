@@ -62,6 +62,52 @@ var (
 	_ DayReader = Split{}
 )
 
+// Holding is the part of a record that says which flights it holds: the
+// names of the record and its segments. It has no passenger, no ticket and
+// no price.
+type Holding struct {
+	// ID is the id of the record, and RecordLocator its locator.
+	ID            string
+	RecordLocator string
+	// Segments is each segment of the record, in the order of the record.
+	// The segments of other carriers and of other dates are there too.
+	Segments []pnr.Segment
+}
+
+// HoldingsReader is a store that gives the holdings of 1 day in 1 read. It
+// is DayReader for a caller that needs the flights of each record and not
+// the record: a count of the passengers of each flight, or the connections
+// of a day.
+//
+// A record is in the answer of HoldingsOnDate when it is in the answer of
+// PNRsOnDate. The 2 calls decide with the same function, pnrOnDay, and the
+// rules are those of DayReader. HoldingsOnDate calls fn 1 time for each
+// record of the day. The read is total, and it has no limit.
+//
+// HoldingsOnDate promises no order. A caller that needs an order sorts by
+// Holding.ID, which is the order of PNRsOnDate. The order is not promised
+// because it has a cost. To give the records in the order of their ids, a
+// database sorts each row of the day before it sends the first row.
+//
+// The read is less work than PNRsOnDate because the segments are a small
+// part of a record. In PostgreSQL the book of 245,428 records of 1 carrier
+// was 405 MB as records and 76 MB as holdings (CHANGELOG.md).
+//
+// fn can keep the Holding that it gets, because the store keeps no
+// reference to it. The errors are those of PNRsOnDate: an error from fn
+// stops the read and comes back unchanged, a context that is cancelled or
+// expired gives the error of the context, and after an error the caller
+// must discard what fn got.
+type HoldingsReader interface {
+	HoldingsOnDate(ctx context.Context, carrier, wireDate string, fn func(*Holding) error) error
+}
+
+var (
+	_ HoldingsReader = (*Mem)(nil)
+	_ HoldingsReader = (*Postgres)(nil)
+	_ HoldingsReader = Split{}
+)
+
 // A day has a carrier and a date. PNRsOnDate refuses a read that has no
 // carrier or no date.
 var (
@@ -140,6 +186,38 @@ func (s *Mem) PNRsOnDate(ctx context.Context, carrier, wireDate string, fn func(
 	return nil
 }
 
+// HoldingsOnDate implements HoldingsReader.
+//
+// The read is 1 pass over every record, with the read lock held, as in
+// PNRsOnDate. The pass copies the segments of the records of the day and
+// no other part of a record. The holdings come in the order of the map,
+// which is a different order in each read.
+func (s *Mem) HoldingsOnDate(ctx context.Context, carrier, wireDate string, fn func(*Holding) error) error {
+	if err := dayArgs(carrier, wireDate); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.mu.RLock()
+	var day []*Holding
+	for _, p := range s.pnrs {
+		if pnrOnDay(p, carrier, wireDate) {
+			day = append(day, &Holding{ID: p.ID, RecordLocator: p.RecordLocator, Segments: cloneSlice(p.Segments)})
+		}
+	}
+	s.mu.RUnlock()
+	for _, h := range day {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := fn(h); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // PNRsOnDate implements DayReader for the view of this node, with 1 query.
 // The rows come as a stream in the order of their ids, and the book is
 // never in memory.
@@ -162,9 +240,7 @@ func (s *Postgres) PNRsOnDate(ctx context.Context, carrier, wireDate string, fn 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	q, err := json.Marshal(map[string]any{"segments": []any{map[string]any{
-		"carrier": carrier, "wire_date": strings.ToUpper(wireDate),
-	}}})
+	q, err := dayContains(carrier, wireDate)
 	if err != nil {
 		return err
 	}
@@ -172,7 +248,7 @@ func (s *Postgres) PNRsOnDate(ctx context.Context, carrier, wireDate string, fn 
 		`SELECT id, state, version FROM pnr
 		 WHERE node=$1 AND status <> $2 AND state @> $3::jsonb
 		 ORDER BY id`,
-		s.node, string(pnr.StatusCancelled), string(q))
+		s.node, string(pnr.StatusCancelled), q)
 	if err != nil {
 		return dayErr(ctx, err)
 	}
@@ -204,6 +280,83 @@ func (s *Postgres) PNRsOnDate(ctx context.Context, carrier, wireDate string, fn 
 		return dayErr(ctx, err)
 	}
 	return nil
+}
+
+// dayContains is the containment that narrows a read to the records with a
+// segment of a carrier on a wire date, as JSON. See PNRsOnDate.
+func dayContains(carrier, wireDate string) (string, error) {
+	q, err := json.Marshal(map[string]any{"segments": []any{map[string]any{
+		"carrier": carrier, "wire_date": strings.ToUpper(wireDate),
+	}}})
+	return string(q), err
+}
+
+// HoldingsOnDate implements HoldingsReader for the view of this node, with
+// 1 query. The rows come as a stream in the order in which the database
+// finds them, and the query has no sort.
+//
+// The query asks for the segments of each record and not for its state.
+// Containment narrows and pnrOnDay decides, as in PNRsOnDate. The query
+// leaves out a cancelled record by the column of its status, which the
+// store writes with the state. The id is the column, as it is where
+// PNRsOnDate names a record that it cannot decode.
+//
+// The read holds 1 connection of the pool until it ends. fn can use the
+// store, and each call that it makes takes a second connection.
+func (s *Postgres) HoldingsOnDate(ctx context.Context, carrier, wireDate string, fn func(*Holding) error) error {
+	if err := dayArgs(carrier, wireDate); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	q, err := dayContains(carrier, wireDate)
+	if err != nil {
+		return err
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT id, coalesce(state->>'record_locator', ''), state->'segments' FROM pnr
+		 WHERE node=$1 AND status <> $2 AND state @> $3::jsonb`,
+		s.node, string(pnr.StatusCancelled), q)
+	if err != nil {
+		return dayErr(ctx, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, locator string
+		var segments []byte
+		if err := rows.Scan(&id, &locator, &segments); err != nil {
+			return dayErr(ctx, err)
+		}
+		h := Holding{ID: id, RecordLocator: locator}
+		if err := json.Unmarshal(segments, &h.Segments); err != nil {
+			return fmt.Errorf("store: decode the segments of record %s: %w", id, err)
+		}
+		if !pnrOnDay(&pnr.PNR{Segments: h.Segments}, carrier, wireDate) {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := fn(&h); err != nil {
+			return err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return dayErr(ctx, err)
+	}
+	return nil
+}
+
+// HoldingsOnDate implements HoldingsReader with the read of the records
+// store. A records store that cannot read the holdings of a day gives an
+// error and no holdings.
+func (s Split) HoldingsOnDate(ctx context.Context, carrier, wireDate string, fn func(*Holding) error) error {
+	hr, ok := s.Records.(HoldingsReader)
+	if !ok {
+		return fmt.Errorf("store: records store %T cannot read the holdings of a day", s.Records)
+	}
+	return hr.HoldingsOnDate(ctx, carrier, wireDate, fn)
 }
 
 // dayErr gives the error of the context when the context stopped the read.

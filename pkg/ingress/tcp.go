@@ -160,7 +160,7 @@ func newSession(conn net.Conn, f framer, log *slog.Logger, peer string, noWait b
 	if depth <= 0 {
 		depth = transport.OutboxDepth
 	}
-	s.out = transport.NewOutbox(depth, func(raw []byte) error {
+	s.out = transport.NewOutboxFor(peer, noWait, depth, func(raw []byte) error {
 		if err := conn.SetWriteDeadline(time.Now().Add(30 * time.Second)); err != nil {
 			return err
 		}
@@ -169,8 +169,6 @@ func newSession(conn net.Conn, f framer, log *slog.Logger, peer string, noWait b
 		log.Warn("link write failed; closing", "peer", peer, "err", err)
 		conn.Close()
 	})
-	s.out.Peer = peer
-	s.out.NoWait = noWait
 	return s
 }
 

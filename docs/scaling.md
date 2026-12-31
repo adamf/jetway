@@ -88,6 +88,32 @@ on 20,000 records:
 | by partner locator | Bitmap Index Scan on `pnr_state_idx` | 0.23 ms |
 | by flight and date | BitmapOr over `pnr_state_idx` | 0.55 ms, 23 rows |
 
+Those measurements are of a node of 20,000 small records. On
+31 December 2026 the same lookups were measured on a node of 245,428
+bookings with tickets, in a database of 438,213 records. The lookup of a
+ticket number that no record has took 4,917 ms, and the lookup of a
+flight with 65 bookings took 7,224 ms. The planner did not use the GIN
+index. PostgreSQL keeps no histogram of a column whose values are wider
+than 1,024 bytes, and it then expects 1 record in 100 to match a
+containment. Each lookup also had an order and a limit. The planner
+therefore took the rows in the order of an index and tested each record
+of the node.
+
+The search of a lookup is now a subquery of its own (`foundBy` in
+`pkg/store/postgres.go`). The order and the limit are outside it, and
+the node is tested with an expression that no index has.
+
+| Lookup, 245,428 records in the node | Before | After |
+| --- | --- | --- |
+| by document number, no record has it | 4,917 ms, 246,251 pages | 0.28 ms, 12 pages |
+| by flight and date, 2 spellings, 65 rows | 7,224 ms, 246,245 pages | 1.5 ms, 68 pages |
+| by flight and date, 100 flights through the store | 35.9 s | 0.37 s |
+
+Each figure is the middle of 3 runs on a machine with other work.
+
+`TestALookupInPostgresDoesNotReadTheBook` holds the lookups to 60 pages
+in a book of 10,000 pages. `BenchmarkPostgresBigNode` measures them.
+
 The work produced 3 lessons:
 
 - **Containment over-matches, and it narrows rather than decides.** It

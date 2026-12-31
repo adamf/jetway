@@ -5,6 +5,76 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
+## v0.1.141 — A lookup in PostgreSQL reads the rows that it finds, a store gives the holdings of a day, a PSM of many parts reads in each part, and a link has its label before another goroutine sees it
+- `pkg/store`: the lookups of the PostgreSQL store by flight, by ticket
+  number and by the locator of another system read each record of a large
+  node. Each query had its containment, the order by the time of the last
+  change and its limit in 1 statement. PostgreSQL keeps no histogram of a
+  column whose values are wider than 1,024 bytes, and the state of a
+  booking with a ticket is wider. It then expects 1 record in 100 to
+  match a containment. With that figure and a limit, the planner took the
+  rows in the order of the index on the node and the time of the last
+  change, and tested each row until it had enough. A lookup that matches
+  few rows or no row tested each record of the node. In a database with
+  the books of 6 carriers, 438,213 records, the node of 1 carrier had
+  245,428. The lookup of a ticket number that no record has took
+  4,917 ms and read 246,251 pages. The lookup of a flight with 65
+  bookings whose number has 2 spellings took 7,224 ms. A flight whose
+  number has 4 digits has 1 spelling: the planner expected half as many
+  matches and used the GIN index. The lookups of 100 flights of that
+  carrier took 35.9 seconds, and the slowest took 5.3 seconds.
+- `pkg/store`: the search of a lookup is now a subquery of its own, with
+  the order and the limit outside it (`foundBy`). The planner plans the
+  search for all its rows, and the GIN index finds them. The node is
+  tested with an expression that no index has. The planner otherwise read
+  each entry of the node in the index on the node to join the 2 sets,
+  for a lookup that finds 1 row. The 2 lookups above now take 0.28 ms and
+  1.5 ms, and they read 12 and 68 pages. The lookups of the 100 flights
+  take 0.37 seconds. The answers and their order are the same. Each
+  figure is the middle of 3 runs.
+- `pkg/store`: `HoldingsReader` is new. `HoldingsOnDate` calls a function
+  for each record that `PNRsOnDate` gives, with a `Holding`: the id of the
+  record, its locator and its segments. It promises no order: a caller
+  that needs one sorts by the id. `Mem`, `Postgres` and `Split` have it.
+  A caller that counts the passengers of each flight of a day, or that
+  needs the connections of a day, reads the segments and not the records.
+  For the 245,428 records above PostgreSQL sends 76 MB and sorts nothing.
+  `PNRsOnDate` sends 405 MB, and sorts 335 MB on disk before it sends the
+  first row. Through the store the read of the holdings took 3.9 seconds
+  and the read of the records 20.5 seconds, on a machine with other work.
+  In memory, for 50,000 records, the 2 reads take 50 ms and 180 ms, and
+  they allocate 20 MB and 66 MB (`BenchmarkMemDay`).
+- `pkg/store`: not changed. `PNRsOnDate` and `ExportPNRs` promise the
+  order of the ids, and the database sorts whole records for it. A lookup
+  plans for about 20 ms when its statement is not prepared, because the
+  planner reads each daily partition. A GIN index keeps new records in a
+  list until a vacuum, and each lookup reads that list to its end: after
+  a load of 30,000 records a lookup read 230 pages for each spelling.
+  `SoldSeats` reads each record of a node.
+- `pkg/dcs`: a PSM of more than 1 part had parts that no reader takes.
+  `BuildPSM` gave the lines of a destination to the cut of the parts as 1
+  block, with the class line in the body, and the cut took the line of a
+  passenger's connection as an item of its own. A part could end between
+  a name and its connection. The next part then began with the
+  connection, and `ParsePSM` refused it: `PSM line "UA4824Y30SFO" not
+  understood`. A part that began inside a class had names with no class
+  line above them, so its passengers had no compartment. A flight with 30
+  passengers who each have a connection and 1 service showed both. Each
+  class is now a block with the destination and the class line in its
+  head, and a passenger is 1 item: the name, the connection and the
+  services. Each part reads alone. The lines of a message of 1 part are
+  the same as before.
+- `pkg/transport`: `LinkPressure` read the label of an outbox while the
+  owner of the outbox wrote it. `NewOutbox` put the outbox in the list of
+  the live outboxes, and the link or the session wrote `Peer` and `NoWait`
+  after that. A program that reads the pressure while a link comes up had
+  a data race. `NewOutboxFor` is new: it takes the label and the rule of
+  a full queue, and sets them before the outbox is in the list. The link,
+  the session of a listener and `LinkPressure` use it. `NewOutbox` is
+  `NewOutboxFor` with no label: an owner that wrote `Peer` after
+  `NewOutbox` to name the link in the pressure now calls `NewOutboxFor`. Found by the race detector in wholesky,
+  where each carrier reads the pressure before each availability
+  broadcast (v0.1.140 gave it that reason to).
 ## v0.1.140 — The messages that wait for a peer are 1 queue in order, and v0.1.139 is withdrawn
 - `pkg/egress`: do not run v0.1.139 on a node that relays. It closed a
   gate for a peer whose link refused a message, and counted the attempt
