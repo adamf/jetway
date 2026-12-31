@@ -5,6 +5,74 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
+## v0.1.140 — The messages that wait for a peer are 1 queue in order, and v0.1.139 is withdrawn
+- `pkg/egress`: do not run v0.1.139 on a node that relays. It closed a
+  gate for a peer whose link refused a message, and counted the attempt
+  of each message that came due while the gate was closed. A send
+  outside the queue that failed closed the gate again. So on a link
+  that stayed congested the queue was never sent, and each message of
+  it was given up after its attempts. A switch that relayed a schedule
+  of 103,688 flights to 5 distribution systems, on a machine with other
+  work, gave up 105,496 messages in 7 minutes on v0.1.139. On v0.1.138
+  the same switch gave up none in 6 minutes and wrote 426,201 lines of
+  redelivery. No such switch was flown on v0.1.139 before its tag.
+- `pkg/egress`: the messages that wait for a peer are now 1 queue: the
+  service bands in their order, and within a band the order in which
+  the messages came. While a peer has a backlog, a new message for it
+  goes behind the backlog and is not sent: before, it went ahead of the
+  messages that came before it and took the room that the link had for
+  them. A pass sends from the front for as long as the link takes
+  messages, 512 at the most before the next peer has its turn, and
+  stops at the first message that the link refuses.
+- `pkg/egress`: a link that is congested (`transport.ErrCongested`) is
+  tried again after 100 milliseconds, because its peer reads. A link
+  that is down is tried again after the backoff of the policy, which
+  doubles with each send that fails and starts again when the link
+  takes a message. So a link has 1 send in each pause, not 1 for each
+  message that waits.
+- `pkg/egress`: a message that waits for a link has no count of
+  attempts. It waits the time of the attempts of its policy (the sum of
+  the backoffs: 254 seconds with 8 attempts from 2 seconds), and is
+  given up when the link refuses a message at that time or later. A
+  message is never given up before a send that could have taken it.
+- `pkg/egress`: the backlog of a peer has at most `max_queue` messages
+  (`config.Retry.MaxQueue`, 10,000 when it is not set). A backlog that
+  is full takes a message only in the place of the newest message of a
+  less urgent band, which is given up. If no band is less urgent the
+  message is refused with `ErrQueueFull`, and the new counter
+  `jetway_egress_refused_total` counts it. Before, the queue had no
+  limit.
+- `pkg/egress`: a message that the peer itself refuses (`ErrRejected`,
+  from v0.1.139) is put aside and sent again at its own backoffs, to
+  the attempts of the policy. It does not hold the messages behind it.
+- `pkg/egress`: a message goes out with the mark of a possible
+  duplicate only when it was given to the link before. A message that
+  waited behind others goes out for the first time with no mark.
+  Before, each message of the queue had the mark.
+- `pkg/egress`: the log has 1 line each 10 seconds for the messages
+  that wait for a peer (`messages wait for a link`, with the count, the
+  messages that a full backlog refused, and what the link said), 1 line
+  for the messages of a pass that went (`redelivered`), and 1 line for
+  the messages that are given up together (`giving up on delivery`,
+  with the count, the id of the first and why). Each message that is
+  given up is `undeliverable` in the message log, as before.
+- `pkg/egress`, `pkg/gateway`: the error of a send for a message that
+  is in a backlog says so: `egress.Queued(err)` is true, and
+  `errors.Is` finds the error of the link in it. A switch that relays
+  a message to a peer with a backlog now counts the copy as forwarded
+  (Type B, EDIFACT and AFTN), and `gateway.Delivery` has `Queued`.
+  Before, the relay wrote the message down as one that no addressee
+  could be routed, and the router sent it later. A copy that waits for
+  a trunk is the copy of each addressee that the trunk serves.
+- What a user of an older version does. Upgrade from v0.1.139 now, and
+  from v0.1.138 or older when you can. A call of `Router.Send` for a
+  peer with a backlog now returns an error although the link has room:
+  the message is queued, and `egress.Queued` says so. An alert on the
+  lines `redelivery failed, will retry` or `giving up on delivery after
+  the configured attempts` finds no such line: use the gauge
+  `jetway_egress_retry_queue` and the counters
+  `jetway_egress_abandoned_total` and `jetway_egress_refused_total`.
+
 ## v0.1.139 — A link that refuses a message is tried once in a pass, and a message that is sent again is sent in the log
 - `pkg/egress`: a peer that stops reading no longer has each message of
   its backlog sent at it again. A link that is down or congested refuses

@@ -108,8 +108,9 @@ working.
 | --- | --- |
 | `jetway_spool_depth` | Inbound messages accepted but not yet persisted. Rising means the store is behind or down. |
 | `jetway_spool_oldest_seconds` | Age of the oldest unpersisted message. The number to page on. |
-| `jetway_egress_retry_queue` | Messages awaiting redelivery. A depth that stops falling means a partner is unreachable. A link that refuses a message is tried 1 time in each backoff, and the log has 1 line for the messages that wait behind it. |
+| `jetway_egress_retry_queue` | Messages that wait for a link, in the backlogs of all peers. A depth that stops falling means a partner is unreachable or reads less than it is sent. A peer with a backlog has each new message behind the backlog, and its link has 1 send in each pause, not 1 for each message that waits. |
 | `jetway_egress_abandoned_total` | Deliveries given up on. Should be zero. |
+| `jetway_egress_refused_total` | Messages that the backlog of a peer did not take because it was full (`max_queue`, 10,000 by default) and no message of a less urgent band could give its place. Each is undeliverable in the log. Should be zero. |
 | `jetway_ingress_rejected_total` | Connections refused before any message, usually a certificate that is not mapped. |
 | `jetway_ingress_refused_total` | Messages the pipeline would not accept. Should be zero. |
 | `jetway_ingest_seconds` | Time to accept an inbound message. |

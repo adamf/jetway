@@ -345,6 +345,11 @@ type Retry struct {
 	// Initial is the first backoff interval; it doubles up to Max.
 	Initial time.Duration `yaml:"initial"`
 	Max     time.Duration `yaml:"max"`
+	// MaxQueue is the most messages that wait for the link of the peer.
+	// A backlog that has them takes a new message only in place of one of
+	// a less urgent service band, and refuses it if there is none. Zero
+	// uses the default, 10,000.
+	MaxQueue int `yaml:"max_queue"`
 }
 
 // Peer is a configured partner.

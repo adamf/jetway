@@ -384,6 +384,10 @@ type Delivery struct {
 	Self bool `json:"self,omitempty"`
 	// Err is why an addressee was not reached.
 	Err string `json:"error,omitempty"`
+	// Queued reports that the sender kept the message for a link that
+	// did not take it, and sends it when the link does. Err then says why
+	// it waits, and the addressee is not lost.
+	Queued bool `json:"queued,omitempty"`
 }
 
 // Fanout delivers one message to every address on its priority line.
@@ -432,8 +436,11 @@ func (g *Gateway) Fanout(ctx context.Context, tb *typeb.Message, raw []byte,
 		id, err := g.Send(ctx, peer, raw, kind, pnrID, correlationID)
 		del := Delivery{Address: addr, Peer: peer.Name, MessageID: id}
 		if err != nil {
-			del.Err = err.Error()
-		} else if peer.Via != "" || peer.Trunk {
+			del.Err, del.Queued = err.Error(), queued(err)
+		}
+		// A copy that waits for a trunk is the copy of each addressee
+		// that the trunk serves, as a copy that went is.
+		if (err == nil || del.Queued) && (peer.Via != "" || peer.Trunk) {
 			sentOn[linkOf(peer)] = id
 		}
 		out = append(out, del)
@@ -891,12 +898,18 @@ func (g *Gateway) relayEDIFACT(ctx context.Context, from *Peer, msg *store.Messa
 		g.trace(msg.ID, "relay", "refusing to bounce "+recipient+" traffic back at them")
 	default:
 		id, err := g.Send(ctx, to, msg.Raw, "relay/"+dec.Kind, "", msg.ID)
-		if err != nil {
+		switch {
+		case err != nil && !queued(err):
 			msg.Status = store.StatusUndeliverable
 			msg.Error = "could not forward to " + recipient + ": " + err.Error()
 			res.Status = store.StatusUndeliverable
 			g.trace(msg.ID, "relay", recipient+": "+err.Error())
-		} else {
+		case err != nil:
+			// The sender has the copy and sends it when the link takes
+			// it. The line of the copy in the log has the outcome.
+			res.Replies = append(res.Replies, id)
+			g.trace(msg.ID, "relay", recipient+": "+err.Error())
+		default:
 			res.Replies = append(res.Replies, id)
 			g.trace(msg.ID, "relay", "forwarded to "+recipient)
 		}
@@ -983,7 +996,13 @@ func (g *Gateway) relay(ctx context.Context, from *Peer, msg *store.Message, dec
 	deliveries := g.Fanout(ctx, &fan, msg.Raw, "relay/"+dec.Kind, "", msg.ID)
 	sent := 0
 	for _, d := range deliveries {
-		if d.Err == "" && d.MessageID != "" {
+		if d.Queued {
+			// The sender has the copy and sends it when the link takes
+			// it: the addressee is served, and the line of the copy in
+			// the log has the outcome.
+			g.trace(msg.ID, "relay", d.Address+": "+d.Err)
+		}
+		if (d.Err == "" || d.Queued) && d.MessageID != "" {
 			sent++
 			res.Replies = append(res.Replies, d.MessageID)
 			continue
@@ -1046,7 +1065,12 @@ func (g *Gateway) relayAFTN(ctx context.Context, from *Peer, msg *store.Message,
 		}
 		if _, err := g.Send(ctx, peer, msg.Raw, "relay/"+dec.Kind, "", msg.ID); err != nil {
 			g.trace(msg.ID, "relay", a+": "+err.Error())
-			continue
+			if !queued(err) {
+				continue
+			}
+			// The sender has the message and sends it when the link
+			// takes it: it is forwarded, and its own line of the log has
+			// the outcome.
 		}
 		sent++
 	}
@@ -1449,6 +1473,13 @@ func (g *Gateway) SendKeyed(ctx context.Context, peer *Peer, raw []byte, kind, p
 	}
 	g.Bus.Publish(EvMessage, g.msgView(out))
 	return out.ID, nil
+}
+
+// queued reports whether the error of a send says that the sender kept the
+// message and sends it later (egress.Queued is the same question).
+func queued(err error) bool {
+	var q interface{ Queued() bool }
+	return errors.As(err, &q) && q.Queued()
 }
 
 // transmit hands a message of the log to the sender, with its id when the

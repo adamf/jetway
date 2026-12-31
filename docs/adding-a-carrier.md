@@ -88,6 +88,16 @@ peers:
 `tcp_accept` means that the partner connects to us and replies go back down
 that session. This is the usual arrangement when we host the listener.
 
+`retry` is how long a message waits for a link that does not take it. The
+backoffs double from `initial` to `max`, and a message waits the sum of the
+backoffs of `max_attempts` attempts: 254 seconds with 8 attempts from 2
+seconds. A link that is down is tried at those backoffs. A link that is
+congested is tried each 100 milliseconds, because its partner reads. While
+a partner has messages that wait, each new message for it goes behind
+them. `max_queue` is the most messages that wait for the partner, 10,000
+when it is not set: a queue that is full takes a message only in the place
+of a less urgent one.
+
 Check the configuration before you start anything:
 
 ```sh
