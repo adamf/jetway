@@ -27,6 +27,7 @@ package inventory
 
 import (
 	"context"
+	"fmt"
 	"github.com/adamf/jetway/pkg/metrics"
 	"strings"
 	"sync"
@@ -327,12 +328,19 @@ func (inv *Inventory) Decide(ctx context.Context, p *pnr.PNR, peer *gateway.Peer
 		if !awaitingDecision(s.Status) {
 			continue
 		}
-		if forced, ok := inv.overrides[classKey(s.Carrier, s.FlightNum, s.WireDate, s.Board, s.Class)]; ok {
+		// An analyst's forced status (SetOverride). A status that does not
+		// confirm is the answer: the class is closed, or its requests go
+		// to the waitlist. A status that confirms opens the class: the
+		// request is not held against the class's ladder, the classes that
+		// never sell or the bid price, and it is held against the
+		// authorised capacity of the cabin as each request is.
+		forced, opened := inv.overrides[classKey(s.Carrier, s.FlightNum, s.WireDate, s.Board, s.Class)]
+		if opened && !rescode.ActionCode(forced).Confirmed() {
 			out[s.Key()] = forced
 			inv.commit(s, forced)
 			continue
 		}
-		if inv.ClosedClasses[s.Class] || displaced {
+		if !opened && (inv.ClosedClasses[s.Class] || displaced) {
 			// Displaced: the through fare does not cover the seats it
 			// would take from higher-paying local passengers. Unable, not
 			// waitlisted; the seats exist and are being held.
@@ -355,7 +363,7 @@ func (inv *Inventory) Decide(ctx context.Context, p *pnr.PNR, peer *gateway.Peer
 		// The class ladder closes a class before the cabin is full: a
 		// closed class is unable, not waitlisted, because the seats exist
 		// and are being held for a higher fare.
-		if inv.sold[key]+s.Seats <= limit {
+		if !opened && inv.sold[key]+s.Seats <= limit {
 			class := s.Class
 			if as, ok := nestAs[s.Key()]; ok {
 				class = as
@@ -365,11 +373,20 @@ func (inv *Inventory) Decide(ctx context.Context, p *pnr.PNR, peer *gateway.Peer
 				continue
 			}
 		}
+		// No request is confirmed over the authorised capacity of its
+		// cabin, whatever the status of its class. Until v0.1.141 a class
+		// with a forced confirming status answered each request with that
+		// status and counted its seats with no look at the cabin: seat 11
+		// of a cabin of 10 was confirmed.
+		confirm := "KK"
+		if opened {
+			confirm = forced
+		}
 		switch {
 		case inv.sold[key]+s.Seats <= limit:
 			inv.sold[key] += s.Seats
 			inv.addClass(key, strings.ToUpper(s.Class), s.Seats)
-			out[s.Key()] = "KK"
+			out[s.Key()] = confirm
 		case inv.waitlisted[key]+s.Seats <= inv.waitlistFor(seats):
 			inv.waitlisted[key] += s.Seats
 			out[s.Key()] = "US"
@@ -495,17 +512,42 @@ func (inv *Inventory) addClass(pool, class string, delta int) {
 	m[class] = n
 }
 
-// SetOverride forces the outcome for one class on one flight and date, the
-// way a demo shows a refusal or a waitlist on demand. An empty status
-// takes the override off and gives the class back to the ladder.
-func (inv *Inventory) SetOverride(carrier, flight, wireDate, board, class, status string) {
+// SetOverride is an analyst's hand on one class of one flight and date: a
+// forced status, which is the answer that the class gives in place of the
+// answer of its ladder. An empty status takes the hand off and gives the
+// class back to the ladder.
+//
+// A status that confirms (KK, KL, TK, HK) opens the class. Its requests
+// are not held against the ladder, the classes that never sell or the bid
+// price, and they are confirmed with that status while the cabin is under
+// its authorised capacity. At that capacity a request goes to the
+// waitlist or is refused, as for each class: an open class sells to the
+// level of its cabin and not past it. A status that waitlists (US, UU, TL,
+// HL) puts each request on the waitlist, and each other reply (UC, UN,
+// NO, TN) refuses each request.
+//
+// A sale over the authorised capacity is not a status of a class. A
+// member of staff who puts a passenger on a full flight makes a move of
+// its own, with a name and a count of its own. This inventory has no such
+// move.
+//
+// The status must be an answer to a request: a reply code or a holding
+// code. Another word is refused with an error, and the class keeps what
+// it had. Until v0.1.141 such a word was kept and given to the requester
+// as the status of the segment.
+func (inv *Inventory) SetOverride(carrier, flight, wireDate, board, class, status string) error {
 	inv.mu.Lock()
 	defer inv.mu.Unlock()
 	if status == "" {
 		delete(inv.overrides, classKey(carrier, flight, wireDate, board, class))
-		return
+		return nil
+	}
+	code := rescode.ActionCode(status)
+	if cat := code.Category(); (cat != rescode.CatReply && cat != rescode.CatHolding) || awaitingDecision(status) {
+		return fmt.Errorf("inventory: %q is not an answer to a request: a forced status is a reply or a holding code, as KK, US or UC", status)
 	}
 	inv.overrides[classKey(carrier, flight, wireDate, board, class)] = status
+	return nil
 }
 
 // Availability reports what the carrier would grant per key: the seats left
@@ -537,14 +579,15 @@ func (inv *Inventory) Availability(keys []avail.Key, asOf time.Time) []avail.Ent
 			out = append(out, e)
 			continue
 		}
-		if forced, ok := inv.overrides[classKey(k.Carrier, k.FlightNum, wire, k.Board, k.Class)]; ok {
-			switch forced {
-			case "UC", "UN":
-				e.Status = avail.Closed
-			case "US", "UU":
+		// A forced status that does not confirm is what the class shows. A
+		// class that is forced open shows the seats that its cabin has
+		// left to its authorised capacity, with no look at its ladder: it
+		// was shown as open with no count, also when the cabin was full.
+		forced, opened := inv.overrides[classKey(k.Carrier, k.FlightNum, wire, k.Board, k.Class)]
+		if code := rescode.ActionCode(forced); opened && !code.Confirmed() {
+			e.Status = avail.Closed
+			if code.Waitlisted() {
 				e.Status = avail.Waitlist
-			default:
-				e.Status = avail.Open
 			}
 			out = append(out, e)
 			continue
@@ -560,7 +603,7 @@ func (inv *Inventory) Availability(keys []avail.Key, asOf time.Time) []avail.Ent
 			limit = limits[i]
 		}
 		left := limit - inv.sold[key]
-		if open := inv.classOpen(ladders[i], k.Carrier, k.FlightNum, wire, k.Board, comp, k.Class); open >= 0 && open < left {
+		if open := inv.classOpen(ladders[i], k.Carrier, k.FlightNum, wire, k.Board, comp, k.Class); !opened && open >= 0 && open < left {
 			left = open
 			if left <= 0 {
 				// Closed by the ladder while the cabin has seats: not a

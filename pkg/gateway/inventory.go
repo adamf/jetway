@@ -106,20 +106,29 @@ func (inv *Inventory) Decide(ctx context.Context, p *pnr.PNR, peer *Peer) (map[s
 			continue
 		}
 		key := flightKey(s)
-		if forced, ok := inv.overrides[key]; ok {
+		// A forced status that does not confirm is the answer. One that
+		// confirms opens the class, also a class that is never available,
+		// and the request is held against the capacity as each request
+		// is: a forced status once confirmed seat 11 of 10.
+		forced, opened := inv.overrides[key]
+		if opened && !rescode.ActionCode(forced).Confirmed() {
 			out[s.Key()] = forced
 			inv.commit(key, forced, s.Seats)
 			continue
 		}
-		if inv.ClosedClasses[s.Class] {
+		if !opened && inv.ClosedClasses[s.Class] {
 			out[s.Key()] = "UC"
 			continue
+		}
+		confirm := "KK"
+		if opened {
+			confirm = forced
 		}
 		cap := inv.capacityFor(s)
 		switch {
 		case inv.sold[key]+s.Seats <= cap:
 			inv.sold[key] += s.Seats
-			out[s.Key()] = "KK"
+			out[s.Key()] = confirm
 		case inv.waitlisted[key]+s.Seats <= inv.WaitlistCapacity:
 			inv.waitlisted[key] += s.Seats
 			// US: unable to confirm, but the passenger is now waitlisted.

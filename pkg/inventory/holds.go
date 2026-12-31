@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/adamf/jetway/pkg/cabin"
+	"github.com/adamf/jetway/pkg/rescode"
 )
 
 // An analyst's holds over the optimiser.
@@ -212,7 +213,15 @@ func (inv *Inventory) Departure(carrier, flight, wireDate, board string) (cabins
 			cv.Open = min(left, inv.classOpen(a.ladder, carrier, flight, wireDate, board, comp, class))
 			cv.Status = inv.overrides[classKey(carrier, flight, wireDate, board, class)]
 			_, cv.Held = inv.holds[classKey(carrier, flight, wireDate, board, class)]
-			if inv.ClosedClasses[class] || cv.Status == "UC" || cv.Status == "UN" {
+			// A forced status that confirms opens the class to what the
+			// cabin has left. Each other forced status sells nothing.
+			switch forced := rescode.ActionCode(cv.Status); {
+			case cv.Status == "" && inv.ClosedClasses[class]:
+				cv.Open = 0
+			case cv.Status == "":
+			case forced.Confirmed():
+				cv.Open = left
+			default:
 				cv.Open = 0
 			}
 			v.Classes = append(v.Classes, cv)
@@ -227,7 +236,7 @@ func (inv *Inventory) Departure(carrier, flight, wireDate, board string) (cabins
 		for _, class := range rest {
 			cv := ClassView{Class: class, Authorized: -1, Optimal: -1, Sold: inv.soldClass[key+"/"+class], Open: left}
 			cv.Status = inv.overrides[classKey(carrier, flight, wireDate, board, class)]
-			if inv.ClosedClasses[class] || cv.Status == "UC" || cv.Status == "UN" {
+			if (cv.Status == "" && inv.ClosedClasses[class]) || (cv.Status != "" && !rescode.ActionCode(cv.Status).Confirmed()) {
 				cv.Open = 0
 			}
 			v.Classes = append(v.Classes, cv)

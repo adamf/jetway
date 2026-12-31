@@ -5,6 +5,48 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
+## v0.1.142 — A class that is forced open sells to the authorised capacity of its cabin and not past it
+
+- `pkg/inventory`: a request is not confirmed over the authorised
+  capacity of its cabin, whatever the status of its class. An analyst
+  can force the status of a class of 1 flight (`SetOverride`). A class
+  with a forced status that confirms answered each request with that
+  status and counted its seats with no look at the cabin: seat 11 of a
+  cabin of 10 was KK, and each seat after it. The availability showed
+  such a class as open with no count, also when the cabin was full. A
+  forced status that confirms now opens the class and does no more. The
+  request is not held against the class's ladder, the classes that
+  never sell or the bid price, and it is held against the authorised
+  capacity of the cabin as each request is. At that capacity a request
+  goes to the waitlist while the waitlist has room, and is then
+  refused. The availability and the analyst's view (`Departure`) show
+  the seats that the cabin has left. A request in a class that is
+  forced open for a flight that the carrier does not fly is answered
+  UN and counts no seat: it was confirmed and counted.
+- The rule is of the sale, and not of the count. Revenue management can
+  put the authorised capacity under the seats that are sold, and a
+  smaller aircraft can have fewer seats than are sold. The cabin is
+  then over its capacity, the count says so, and no request is
+  confirmed until it is under it again. The inventory takes no seat
+  from a passenger. A sale over the authorised capacity that a member
+  of staff forces for 1 passenger is a move of its own, with its actor
+  and its own count: this inventory has no such move, and a status of
+  a class is not one.
+- `pkg/inventory`: `SetOverride` gives an error for a status that is not
+  an answer to a request, and the class keeps what it had. An answer is
+  a reply code or a holding code: KK, KL, TK and HK confirm, US, UU, TL
+  and HL put the request on the waitlist, and UC, UN and NO refuse it.
+  A word that is no code, a request code and a cancellation were kept
+  before, and the requester had that word as the status of the segment.
+  A forced TL or HL is shown as the waitlist and a forced NO as closed:
+  each was shown as open.
+- `pkg/gateway`: the stand-in inventory (`Inventory`) has the same
+  rule. A forced status that confirms answers a request while the
+  class is under its capacity, also for a class that is never
+  available. Over it the request goes to the waitlist or is refused.
+- `SetOverride` of `pkg/inventory` now has a result. A caller that used
+  it as a statement compiles as before.
+
 ## v0.1.141 — A lookup in PostgreSQL reads the rows that it finds, a store gives the holdings of a day, a PSM of many parts reads in each part, and a link has its label before another goroutine sees it
 - `pkg/store`: the lookups of the PostgreSQL store by flight, by ticket
   number and by the locator of another system read each record of a large
