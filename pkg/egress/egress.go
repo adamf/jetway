@@ -190,9 +190,27 @@ func (h *HTTPSPost) Send(ctx context.Context, raw []byte) error {
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	if resp.StatusCode >= 300 {
-		return fmt.Errorf("egress: %s returned %s: %s", h.url, resp.Status, bytes.TrimSpace(body))
+		err := fmt.Errorf("egress: %s returned %s: %s", h.url, resp.Status, bytes.TrimSpace(body))
+		if rejected(resp.StatusCode) {
+			// The server answered and refused this request. The link
+			// carries traffic, and the next message can go.
+			return fmt.Errorf("%w: %w", ErrRejected, err)
+		}
+		return err
 	}
 	return nil
+}
+
+// rejected reports whether a status of an HTTP answer says that the
+// request itself is refused: a client error. 408 (the request took too
+// long), 425 (too early) and 429 (too many requests) are of the link or
+// of the load, and the same request can pass later.
+func rejected(status int) bool {
+	switch status {
+	case http.StatusRequestTimeout, http.StatusTooEarly, http.StatusTooManyRequests:
+		return false
+	}
+	return status >= 400 && status < 500
 }
 
 // ---------------------------------------------------------------- file drop

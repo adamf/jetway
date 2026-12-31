@@ -5,6 +5,51 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
+## v0.1.139 — A link that refuses a message is tried once in a pass, and a message that is sent again is sent in the log
+- `pkg/egress`: a peer that stops reading no longer has each message of
+  its backlog sent at it again. A link that is down or congested refuses
+  each message, not one. Before, a pass of the redelivery sent each
+  message that was due, and wrote a line of the log for each. A switch
+  that relayed the schedule of 432 carriers to 5 distribution systems,
+  at 240 times the speed of a day, made about 125,000 attempts a minute
+  for 5 minutes when those systems fell behind: 842,779 lines in 15
+  minutes, and 4,710 messages given up. Now the first failure closes the
+  gate of the peer for the first backoff of its policy. A message that
+  comes due while the gate is closed is not sent. Its attempt counts as
+  failed with the error of the link, and it waits for its next backoff
+  or is given up, at the same time as before. The first message that is
+  due after the gate's time is sent, and a link that takes a message is
+  open again. A send that goes through outside the queue opens it also.
+  A pass writes 1 line for the send that failed and 1 line with the
+  count of the messages that wait. That run was not flown again with
+  this version.
+- `pkg/egress`: a pass that has nothing due does not read the queue.
+  Each message that fails wakes the loop, and each wake read the whole
+  queue.
+- `pkg/egress`: within a service band, a pass sends the messages in the
+  order in which they first waited. Before, a message that failed again
+  went behind a message that came after it.
+- `pkg/egress`: `ErrRejected` marks a failure that is of the message and
+  not of the link. It does not close the gate. `HTTPSPost` wraps it for
+  an answer with a client error, but not for 408, 425 or 429. A sender
+  of your own that can tell a refusal of 1 message from a link that is
+  down wraps it too. A failure without it is a failure of the link.
+- `pkg/gateway`: a message that the router sends again is `sent` in the
+  log, with the mark of a possible duplicate and no error. Before, the
+  gateway gave the router no id of the message. The first send failed,
+  the log said `undeliverable`, the router sent the message again, the
+  partner had it, and the log still said `undeliverable`. A node that
+  started again then sent each such message once more, because
+  `Router.Recover` reads the log for the messages to send. The new
+  interface `gateway.MessageSender` is a `Sender` that takes the id, and
+  `egress.Router` is one.
+- What a user of an older version does. Upgrade. Nothing in a
+  configuration changes. An alert on the count of the lines
+  `redelivery failed, will retry` sees fewer lines for the same outage:
+  use the gauge `jetway_egress_retry_queue`, which is as before. A
+  search of the log for `undeliverable` messages after an outage finds
+  only the messages that were given up.
+
 ## v0.1.138 — A security fix: each answer has a content security policy, and a test reads the console's script for HTML from data
 - `pkg/api`: this is a security fix. Each answer of `Server.Handler` now
   has `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`

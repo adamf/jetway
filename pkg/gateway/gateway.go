@@ -148,6 +148,13 @@ type Sender interface {
 	Send(ctx context.Context, peer string, raw []byte) error
 }
 
+// MessageSender is a Sender that also takes the id that the message has in
+// the log. A sender that sends a message again after a failure needs the
+// id to write the outcome to the log: the router of the egress does.
+type MessageSender interface {
+	SendMessage(ctx context.Context, messageID, peer string, raw []byte) error
+}
+
 // SenderFunc adapts a function to Sender.
 type SenderFunc func(ctx context.Context, peer string, raw []byte) error
 
@@ -1430,7 +1437,7 @@ func (g *Gateway) SendKeyed(ctx context.Context, peer *Peer, raw []byte, kind, p
 	if err := g.Store.AppendMessage(ctx, out); err != nil {
 		return "", fmt.Errorf("gateway: capture outbound: %w", err)
 	}
-	if err := g.Sender.Send(ctx, peer.Name, raw); err != nil {
+	if err := g.transmit(ctx, out.ID, peer.Name, raw); err != nil {
 		telemetry.Fail(span, err)
 		out.Status = store.StatusUndeliverable
 		out.Error = err.Error()
@@ -1442,6 +1449,20 @@ func (g *Gateway) SendKeyed(ctx context.Context, peer *Peer, raw []byte, kind, p
 	}
 	g.Bus.Publish(EvMessage, g.msgView(out))
 	return out.ID, nil
+}
+
+// transmit hands a message of the log to the sender, with its id when the
+// sender takes one.
+//
+// Until v0.1.139 the gateway gave the router no id. A message whose first
+// send failed was undeliverable in the log, the router sent it again, and
+// the log said undeliverable for a message that the partner had. A node
+// that started again sent each such message once more.
+func (g *Gateway) transmit(ctx context.Context, id, peer string, raw []byte) error {
+	if ms, ok := g.Sender.(MessageSender); ok {
+		return ms.SendMessage(ctx, id, peer, raw)
+	}
+	return g.Sender.Send(ctx, peer, raw)
 }
 
 // airimpKey converts a canonical segment key to the AIRIMP element key form,
