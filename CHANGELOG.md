@@ -5,6 +5,131 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
+## v0.1.145 — The lookups of the PostgreSQL store read the keys of a record, the parser of availability status messages reads a line with a scanner, and the snapshot of a flight in departure control is a copy field by field
+- `pkg/store`: the write of a record cost too much. Each lookup asked for
+  the records whose whole state contains a part, and a GIN index
+  (`pnr_state_idx`) held each path of each state. In a load of 20,000
+  records of 1.2 KB the rows took 0.5 seconds, the 8 other indexes of the
+  record table 1.9 seconds together, that index 2.5 seconds, and the
+  event of each record 2.2 seconds. A world that writes the bookings of
+  its day at each midnight wrote 21,200 records a minute, and its books
+  were not there for that time.
+- `pkg/store`: a record now has its keys in the column `pnr.keys`: 1 short
+  string for each flight and date, each carrier and date, each ticket
+  number and each locator of another system that it holds.
+  `pkg/store/keys.go` and `docs/scaling.md` have the form of each key. A
+  GIN index of the keys (`pnr_keys_idx`) takes 0.4 seconds for the load
+  of 20,000 records. Each figure of a GIN index has the work that the
+  index puts off in its pending list. `LoadPNRs` of 100,000 records of a
+  simulated carrier took 35 seconds and takes 25, the middle of 3 runs
+  each in turn: 170,000 records a minute are 240,000. The lookups by
+  flight, by ticket number and by
+  locator, the reads of a day and the count of the seats sold read the
+  keys. A key narrows, and the function that decided before decides
+  still. On 438,213 records the lookup of a flight with 65 bookings reads
+  25 pages where it read 68, and the planner has statistics for the keys,
+  which it did not have for a part of the state.
+- `pkg/store`: the column of the keys has the collation `"C"`, and its
+  index compares the bytes of 2 keys. With the collation of the database,
+  `en_US.UTF-8` in the measure, the index of the keys took 2.9 seconds
+  for the 20,000 records, more than the index that it takes the place
+  of, and `LoadPNRs` was not faster: 35, 51 and 59 seconds against 35, 36
+  and 40. A key is matched whole, so the order of the keys means nothing
+  to a lookup.
+- `pkg/store`: 2 answers of the PostgreSQL store change, and each was a
+  fault. A flight number is 1 flight with any count of leading zeros: the
+  lookup asked for 3 spellings, and a record with the number 00007 was in
+  the day of its carrier and not on its flight
+  (`TestAFlightNumberIsOneFlightWithAnyLeadingZeros`). A wire date is 1
+  date in capitals and in small letters: a segment with the date 24jan
+  was in no answer by day or by flight
+  (`TestAWireDateInSmallLettersIsFound`). The store in memory had both
+  right.
+- `pkg/store`: 2 migrations. Migration 0010 adds the column, the function
+  `jetway_pnr_keys`, 2 triggers and the index of the keys, and drops
+  `pnr_state_idx`. It reads no row and took 0.4 seconds. Then the store
+  fills the keys of the records that are there, 1 partition in 1
+  transaction (`fillPNRKeys`), and migration 0011 records that the fill
+  is done. On 438,213 records the 3 steps took 2 minutes 45 seconds on a
+  machine with other work: about 6 to 7 minutes for each million
+  records. The fill is nearly all of it, and the write of each row again
+  is nearly all of the fill: the collation of the keys changed it by 4
+  seconds.
+- `pkg/store`: what the migration locks. Migration 0010 takes the lock of
+  a change to the table for less than 1 second. The fill writes each row
+  1 time: a reader is not stopped, and a writer of a row waits until the
+  fill of that row's partition ends. No lock is held from 1 partition to
+  the next, and a fill that stops goes on at the next start. The table
+  holds the old copy of each row until a vacuum: 620 MB were 1,286 MB.
+  Run the migration from a job of its own before the new version serves,
+  as for migration 0008. A store answers no lookup before its migration
+  ends.
+- `pkg/store`: the store sends the keys with each row that it inserts,
+  and a trigger makes them again in the database when the state of a row
+  changes, 30 microseconds a row. A process of an older version that
+  still runs writes records that the lookups find: a second trigger fills
+  the keys of a row that comes with none. Its own lookups have no index
+  after migration 0010 and read each record of the node: stop it.
+  `TestTheKeysOfARecordAreTheSameInGoAndInSQL` holds the 2 functions that
+  make keys to 1 answer. The trigger of an INSERT runs after the row and
+  only for a row with no keys: a trigger before each row stops `COPY` from
+  writing its rows many at a time.
+- `pkg/store`: `pnr_state_idx` is dropped, and nothing in jetway reads it.
+  Built in 1 step it was 181 MB for 438,213 records, where the index of
+  the keys is 79 MB. A user who has queries of their own on the state makes it again
+  with `CREATE INDEX pnr_state_idx ON pnr USING gin (state jsonb_path_ops);`
+  and pays its cost at each write.
+- `pkg/store`: the triggers need PostgreSQL 13: a row trigger on a
+  partitioned table.
+- `pkg/store`: not changed. Each record has its event, also in a load: a
+  record with no event breaks a promise of the store, and the event is
+  now the largest part of a load. A lookup is planned at each call when
+  its statement is not prepared (`docs/scaling.md`). `PNRsOnDate` and
+  `ExportPNRs` sort whole records.
+- `pkg/store`: migration 0011, which says that the keys are filled,
+  refuses while a record has no keys, and names their count. A lookup
+  reads the keys only, so a record with none is a record that no lookup
+  finds. The store's own fill leaves none. The check is for a database
+  that is migrated by hand, and for a fill that a later change breaks
+  (`TestTheMigrationDoesNotSayFilledWhileARecordHasNoKeys`).
+- `pkg/avs`: `Parse` read each line with regular expressions: 1 for a
+  flight line, 1 for a self-contained line and 1 for each status token.
+  It matched a line 2 times, 1 time for its unmapped codes and 1 time by
+  its recognizer, and each match made a slice. A carrier sends the
+  availability of each flight in each round, and each system that hears
+  it parses each line. In a world of 6 carriers and 5 distribution
+  systems `Parse` was 17 in 100 of the processor samples of the start.
+- `pkg/avs`: each of the 3 forms now has a scanner that takes the same
+  lines as its expression and gives the same fields. The tokens of 1
+  status line share the key of their flight, which is made 1 time. For
+  the availability of 200 flights in 12 classes, `Parse` takes 1.4 ms
+  where it took 4.8 ms, and makes 1,014 allocations where it made
+  14,223 (`BenchmarkParse`). The entries and the diagnostics are the same.
+- `pkg/avs`: the expressions are in the tests as the reference.
+  `TestTheScannersReadALineAsTheExpressionsDo` holds the scanners to them
+  on 300,000 lines, `TestParseReadsATextAsItDidWithTheExpressions` holds
+  `Parse` to the parser that it was on 20,000 texts, and
+  `FuzzParseAgreesWithTheExpressions` does both for a text that the
+  fuzzer makes.
+- `pkg/dcs`: a station gives each caller a snapshot of the flight: at
+  each acceptance, at each boarding, at each read of a flight. The
+  snapshot was made by writing the flight as JSON and reading it back,
+  the whole name list each time. For the passengers of 1 flight the work
+  grew with the square of their count. In a world of 6 carriers
+  `Flight.snapshot` was 11.6 in 100 of the processor samples of 5 minutes
+  of a day.
+- `pkg/dcs`: the snapshot is now a copy field by field. It is the flight
+  that the JSON gave: the counters of the next passenger and of the next
+  boarding sequence and the seats that are occupied are worked out from
+  the passengers, and a list or a table with nothing in it that the JSON
+  left out is no list. For a flight of 300 passengers a snapshot takes
+  0.20 ms where it took 2.74 ms, and allocates 202 KB where it allocated
+  357 KB (`BenchmarkSnapshot`).
+- `pkg/dcs`: the tests of the package check each snapshot that they make
+  against the copy by JSON, and that it has no part of its flight
+  (`snapshotCheck`, set in `snapshot_test.go`). A field that is added to a
+  flight and that the snapshot does not copy fails them.
+
 ## v0.1.144 — A metrics registry gives back the way to take a hook out, and a node that is closed is let go
 - `pkg/metrics`, `pkg/node`, `pkg/inventory`: a process that built and
   closed a node kept the node for as long as it ran. `Registry.OnCollect`

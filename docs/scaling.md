@@ -114,6 +114,85 @@ Each figure is the middle of 3 runs on a machine with other work.
 `TestALookupInPostgresDoesNotReadTheBook` holds the lookups to 60 pages
 in a book of 10,000 pages. `BenchmarkPostgresBigNode` measures them.
 
+### The keys of a record
+
+The measurements above are of lookups that asked for a containment in the
+whole state of a record. Since the version that has the keys, a record
+has its keys in the column `pnr.keys`, an array with a GIN index
+(`pnr_keys_idx`), and a lookup asks for the records whose array has 1
+key. The index of the whole state (`pnr_state_idx`) is dropped: it was
+the largest part of the write of a record.
+
+| Key | What it finds |
+| --- | --- |
+| `F\|carrier\|number\|DATE` | a segment, by flight and wire date |
+| `N\|carrier\|number` | a segment, by flight on any date |
+| `D\|carrier\|DATE` | a segment, by carrier and wire date |
+| `T\|code\|serial` | a ticket, by airline code and serial number |
+| `L\|value` | the locator of another system, from any owner |
+| `O\|owner\|value` | the locator of another system, from 1 owner |
+
+`number` is the flight number with no leading zero. `DATE` is the wire
+date with its letters from a to z in capitals. Each other part is the
+text of the record as it is. A segment has its keys whatever its type and
+its status. A key narrows: `store.SegmentOnFlight` and the test of a day
+decide, as before.
+
+2 answers changed, and each was a fault. A flight number is now 1 flight
+with any count of leading zeros: the lookup asked for 3 spellings, and
+did not find the number `00007`. A wire date is now 1 date in capitals
+and in small letters: a segment with the date `24jan` was in no answer.
+
+The table gives the load of 20,000 records of 1.2 KB into a table with 1
+index at a time, on 31 December 2026:
+
+| Part of the load | Seconds for 20,000 records |
+| --- | --- |
+| the rows, no index | 0.5 |
+| the 8 plain indexes of the record table, together | 1.9 |
+| the GIN index of the whole state, now dropped | 2.5 |
+| the GIN index of the keys | 0.4 |
+| the event of each record, with its indexes | 2.2 |
+
+A GIN index puts off a part of its work in a pending list. The figure of
+each GIN index has that work: the list is put in the tree at the end
+(`gin_clean_pending_list`). With no pending list (`fastupdate = off`) the
+index of the keys took 0.6 seconds and the index of the state 13.4.
+
+`LoadPNRs` of 100,000 records of a simulated carrier took 35 seconds with
+the index of the state and takes 25 seconds with the keys: 170,000
+records a minute are 240,000. Each is the middle of 3 runs, in turn on
+the same machine.
+
+The column of the keys has the collation `"C"`, and its index compares
+the bytes of 2 keys. With the collation of the database, `en_US.UTF-8`
+in the measure, the index of the keys took 2.9 seconds for the 20,000
+records, more than the index of the state, and `LoadPNRs` was not
+faster. A key is matched whole, so the order of the keys means nothing
+to a lookup.
+
+On 438,213 records, the lookup of a flight with 65 bookings read 25 pages
+with the keys and 68 with the containment. Built in 1 step, the index of
+the keys is 79 MB and the index of the state was 181 MB. After the fill
+of the migration the index of the keys was 110 MB.
+
+### A lookup is planned 1 time when its statement is prepared
+
+The records are in 1 partition for each day, and the planner reads the
+catalogue of each partition when it plans a lookup. On 438,213 records in
+18 partitions, the lookup of a flight ran in 0.4 ms. Its plan took 17 ms
+in a new session, where the planner read 3,356 pages of the catalogue,
+and about 0.7 ms on a connection that was in use.
+
+Keep the connections of a pool open, and let the driver prepare its
+statements. `pgx` does so when the DSN has no `default_query_exec_mode`,
+or has `default_query_exec_mode=cache_statement`: PostgreSQL then plans a
+lookup 1 time for each connection. With `cache_describe`, which a pooler
+in transaction mode can need, each call is planned. 100 lookups of a
+flight took 0.54 seconds with prepared statements and 0.61 seconds with
+`cache_describe`, each the middle of 3 runs. The gain grows with the
+count of the partitions: a book that sells 330 days ahead has 330.
+
 The work produced 3 lessons:
 
 - **Containment over-matches, and it narrows rather than decides.** It
@@ -151,9 +230,9 @@ fail.
 - Compute the Insights aggregate from counters rather than from the store.
   The aggregate is correct at demo volume and wrong anywhere else, and the
   file says so.
-- Extract document number and carrier locator into dedicated columns with
-  btree indexes. Containment against the GIN index is fast enough that this
-  is now an optimisation rather than a fix.
+- The lookups no longer ask for a containment in the state: see "The keys
+  of a record" below. The event of each record is now the largest part of
+  a load, 2.2 seconds for 20,000 records.
 
 ## PostgreSQL tuning
 

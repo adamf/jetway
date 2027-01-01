@@ -168,9 +168,9 @@ on average, and a few thousand at the morning bank. Its book holds 5 to
 - **Database:** run a db-perf-optimized-N-16 (16 vCPU, 128 GB) primary with
   the synchronous standby. Start with 500 GB of SSD. A book of 10 million
   records at 2.2 KB with indexes, plus a 30-day partitioned message log, is
-  under 100 GB. The disk's IOPS scale with its size. The GIN index on `state`
-  is the expensive one. It makes `FindPNRsByFlight` and the locator lookups
-  fast, and it is roughly the size of the data.
+  under 100 GB. The disk's IOPS scale with its size. The lookups by flight,
+  ticket and locator read the GIN index of the keys of a record
+  (`pnr_keys_idx`), which is about 1/6 of the size of the records.
 - **Connections:** run the Cloud SQL Auth Proxy in front of a `pgbouncer` in
   transaction mode on each instance. Set `pool_max_conns` to 24 per process,
   which is what wholesky runs. Set `max_connections` on the primary to 500.
@@ -227,7 +227,10 @@ The migration runner takes an advisory lock and re-checks. A rolling deploy
 in which 2 instances race to migrate is therefore safe. Still run migrations
 from a one-off job first. A long conversion must not happen inside an
 instance's startup timeout. Migration 0008 on a populated book took
-8 minutes and doubled the table's disk while it ran.
+8 minutes and doubled the table's disk while it ran. The migration to the
+keys of a record (0010 and 0011) writes each record 1 time: it took 6 to 7
+minutes for each million records, and the table has 2 times its disk
+until a vacuum.
 
 **Configuration.** `jetwayd` reads a YAML config. Keep the config in the
 container image or in a Secret Manager version pinned by the deploy. Never

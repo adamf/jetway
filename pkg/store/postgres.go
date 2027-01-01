@@ -506,10 +506,10 @@ func (s *Postgres) CreatePNR(ctx context.Context, p *pnr.PNR, events []Event) er
 			return ErrDuplicate
 		}
 		_, err := tx.Exec(ctx, `
-			INSERT INTO pnr (id, record_locator, version, status, created_at, updated_at, state, next_deadline, node, purge_at)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+			INSERT INTO pnr (id, record_locator, version, status, created_at, updated_at, state, next_deadline, node, purge_at, keys)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
 			p.ID, p.RecordLocator, p.Version, p.Status, p.CreatedAt, p.UpdatedAt, state,
-			p.NextDeadline(), s.node, pa)
+			p.NextDeadline(), s.node, pa, recordKeys(p))
 		if err != nil {
 			if isUniqueViolation(err) {
 				return ErrDuplicate
@@ -595,15 +595,22 @@ func (s *Postgres) RevenueByLeg(ctx context.Context, wireDate string) ([]LegReve
 // node's live records; leading zeros on flight numbers are dropped so the
 // two spellings carriers use count as one flight.
 func (s *Postgres) SoldSeats(ctx context.Context, carrier, wireDate string) ([]SoldSeats, error) {
+	// With a date, the key of the day narrows the count to the records
+	// that have a segment of the carrier on it. With no date the count
+	// reads each record of the node.
+	narrow, args := "", []any{s.node, carrier, wireDate}
+	if carrier != "" && wireDate != "" {
+		narrow, args = "AND keys @> $4", append(args, []string{keyOfDay(carrier, wireDate)})
+	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT ltrim(seg->>'flight_num', '0'), upper(seg->>'wire_date'), coalesce(seg->>'board',''), coalesce(seg->>'class',''), coalesce(seg->>'status',''),
 		       sum(coalesce((seg->>'seats')::int, 0))::int
 		FROM pnr, jsonb_array_elements(state->'segments') seg
-		WHERE node = $1 AND status <> 'cancelled'
+		WHERE node = $1 AND status <> 'cancelled' `+narrow+`
 		  AND seg->>'type' = 'air' AND seg->>'carrier' = $2 AND coalesce(seg->>'status','') <> 'XX'
 		  AND ($3 = '' OR upper(seg->>'wire_date') = upper($3))
 		GROUP BY 1, 2, 3, 4, 5
-		ORDER BY 1, 2, 3, 4, 5`, s.node, carrier, wireDate)
+		ORDER BY 1, 2, 3, 4, 5`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -648,7 +655,9 @@ func (s *Postgres) LoadPNRs(ctx context.Context, recs []*pnr.PNR, actor string) 
 		}
 		pa := s.purgeAt(p)
 		days[pa.UTC().Truncate(24*time.Hour)] = true
-		rows = append(rows, []any{p.ID, p.RecordLocator, p.Version, string(p.Status), p.CreatedAt, p.UpdatedAt, state, p.NextDeadline(), s.node, pa})
+		// The keys go with the row. The database makes them for a row
+		// that comes with none, with a second write of the row.
+		rows = append(rows, []any{p.ID, p.RecordLocator, p.Version, string(p.Status), p.CreatedAt, p.UpdatedAt, state, p.NextDeadline(), s.node, pa, recordKeys(p)})
 		events = append(events, []any{ulid.New(), p.ID, int64(1), "loaded", nil, nil, nil, nullIfEmpty(actor), p.CreatedAt, s.node, pa})
 	}
 	dayList := make([]time.Time, 0, len(days))
@@ -673,7 +682,7 @@ func (s *Postgres) LoadPNRs(ctx context.Context, recs []*pnr.PNR, actor string) 
 			return ErrDuplicate
 		}
 		_, err := tx.CopyFrom(ctx, pgx.Identifier{"pnr"},
-			[]string{"id", "record_locator", "version", "status", "created_at", "updated_at", "state", "next_deadline", "node", "purge_at"},
+			[]string{"id", "record_locator", "version", "status", "created_at", "updated_at", "state", "next_deadline", "node", "purge_at", "keys"},
 			pgx.CopyFromRows(rows))
 		if err != nil {
 			if isUniqueViolation(err) {
@@ -798,10 +807,10 @@ func (s *Postgres) DividePNR(ctx context.Context, parent *pnr.PNR, expected int6
 			return ErrDuplicate
 		}
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO pnr (id, record_locator, version, status, created_at, updated_at, state, next_deadline, node, purge_at)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+			INSERT INTO pnr (id, record_locator, version, status, created_at, updated_at, state, next_deadline, node, purge_at, keys)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
 			child.ID, child.RecordLocator, child.Version, child.Status,
-			child.CreatedAt, child.UpdatedAt, childState, child.NextDeadline(), s.node, childPA); err != nil {
+			child.CreatedAt, child.UpdatedAt, childState, child.NextDeadline(), s.node, childPA, recordKeys(child)); err != nil {
 			if isUniqueViolation(err) {
 				return ErrDuplicate
 			}
@@ -1119,16 +1128,13 @@ func (s *Postgres) QueueCounts(ctx context.Context) (map[string]int, error) {
 	return out, rows.Err()
 }
 
-// findOnePNR runs a containment query and returns the first match.
+// findOnePNR returns the newest record of this node that has a key and
+// that has what the key stands for.
 //
-// Containment is what the pnr_state_idx GIN index supports (it is built with
-// jsonb_path_ops), so these are index lookups rather than the table scans they
-// replace.
-//
-// The search is a subquery of its own (foundBy), and the order and the
-// limit are outside it.
-func (s *Postgres) findOnePNR(ctx context.Context, contains string) (*pnr.PNR, error) {
-	rows, err := s.pool.Query(ctx, findOneSQL, contains, s.node)
+// The key narrows and has decides: 2 records can have 1 key, because the
+// parts of a key are joined with a character that a part can hold.
+func (s *Postgres) findOnePNR(ctx context.Context, key string, has func(*pnr.PNR) bool) (*pnr.PNR, error) {
+	rows, err := s.pool.Query(ctx, findOneSQL, []string{key}, s.node)
 	if err != nil {
 		return nil, err
 	}
@@ -1138,91 +1144,81 @@ func (s *Postgres) findOnePNR(ctx context.Context, contains string) (*pnr.PNR, e
 		if err != nil {
 			return nil, err
 		}
-		return p, nil
+		if has(p) {
+			return p, nil
+		}
 	}
 	return nil, rows.Err()
 }
 
-// foundBy is the search of a lookup: the rows of 1 node that a containment
-// finds, as a subquery with no order and no limit. where is the containment
-// with any other test, and node is the parameter that has the node.
+// foundBy is the search of a lookup: the rows of 1 node that have a key
+// (keys.go), as a subquery with no order and no limit. where is the test
+// of the key with any other test, and node is the parameter that has the
+// node.
 //
 // The lookups want the newest rows first, and a few of them. With the
-// order and the limit beside the containment, the planner can take the
-// rows in the order of the index on (node, updated_at) and test each row
-// for the containment until it has enough. It does so when it expects many
-// matches, and it has no statistics for a containment in JSON. A lookup
-// that matches few rows or no row then reads each record of the node. In a
-// book of 245,428 records of 1 carrier, the lookup of a ticket number that
-// no record has took 4,917 ms, and the lookup of a flight with 65 bookings
-// took 7,224 ms.
+// order and the limit beside the search, the planner can take the rows in
+// the order of the index on (node, updated_at) and test each row until it
+// has enough. It does so when it expects many matches. Before the keys,
+// the search was a containment in the whole state, for which the planner
+// has no statistics, and a lookup that matched few rows or no row read
+// each record of the node: in a book of 245,428 records of 1 carrier, the
+// lookup of a ticket number that no record has took 4,917 ms.
 //
 // OFFSET 0 keeps the subquery apart, and the planner plans it for all its
-// rows: the GIN index finds them. The node is tested with an expression
-// that no index has. The planner otherwise reads each entry of the node in
-// the index on (node, updated_at) to join the 2 sets, for a lookup that
-// finds 1 row. With both, the 2 lookups took 0.28 ms and 1.5 ms.
+// rows: the index of the keys finds them. The planner has statistics for
+// the keys of a table that is analysed, and no statistics for a table that
+// is new: the subquery does not depend on them. The node is tested with an
+// expression that no index has. The planner otherwise reads each entry of
+// the node in the index on (node, updated_at) to join the 2 sets, for a
+// lookup that finds 1 row.
 func foundBy(where, node string) string {
 	return `SELECT state, version, updated_at, id FROM pnr WHERE (` + where + `) AND node || '' = ` + node + ` OFFSET 0`
 }
 
-// findOneSQL is the query of findOnePNR: the containment is $1 and the node
-// is $2.
-var findOneSQL = `SELECT state, version FROM (` + foundBy("state @> $1::jsonb", "$2") + `) found
-	ORDER BY updated_at DESC LIMIT 1`
+// findOneSQL is the query of findOnePNR: $1 is an array with the key and
+// $2 is the node. It has no limit: findOnePNR reads until a record has
+// what the key stands for, which is the first record but for 2 records
+// with 1 key.
+var findOneSQL = `SELECT state, version FROM (` + foundBy("keys @> $1", "$2") + `) found
+	ORDER BY updated_at DESC`
 
-// onFlightSQL is the query of 1 page of findOnFlight for a number of
-// spellings of the flight. The parameters are the containment of each
-// spelling, the status of a cancelled record, whether a cancelled record
-// counts, the node, the rows of a page and the rows before it.
-func onFlightSQL(spellings int) string {
-	var where strings.Builder
-	for i := 0; i < spellings; i++ {
-		if i > 0 {
-			where.WriteString(" OR ")
-		}
-		fmt.Fprintf(&where, "state @> $%d::jsonb", i+1)
-	}
-	np := spellings
-	return fmt.Sprintf(
-		`SELECT state, version FROM (%s) found
-		 ORDER BY updated_at DESC, id DESC LIMIT $%d OFFSET $%d`,
-		foundBy(fmt.Sprintf("(%s) AND (status <> $%d OR $%d)", where.String(), np+1, np+2), fmt.Sprintf("$%d", np+3)), np+4, np+5)
-}
+// onFlightSQL is the query of 1 page of findOnFlight. The parameters are
+// an array with the key of the flight, the status of a cancelled record,
+// whether a cancelled record counts, the node, the rows of a page and the
+// rows before it.
+var onFlightSQL = `SELECT state, version FROM (` + foundBy("keys @> $1 AND (status <> $2 OR $3)", "$4") + `) found
+	ORDER BY updated_at DESC, id DESC LIMIT $5 OFFSET $6`
 
 func (s *Postgres) FindPNRByDocument(ctx context.Context, compactNumber string) (*pnr.PNR, error) {
 	// A document number is three digits of airline code and ten of serial, and
-	// it is stored split, so the query has to split it too.
+	// it is stored split, so the key has it split too.
 	if len(compactNumber) != 13 {
 		return nil, nil
 	}
-	q, err := json.Marshal(map[string]any{
-		"tickets": []any{map[string]any{
-			"number": map[string]any{
-				"airline_code": compactNumber[:3],
-				"serial":       compactNumber[3:],
-			},
-		}},
+	code, serial := compactNumber[:3], compactNumber[3:]
+	return s.findOnePNR(ctx, keyOfTicket(code, serial), func(p *pnr.PNR) bool {
+		for i := range p.Tickets {
+			if n := p.Tickets[i].Number; n.AirlineCode == code && n.Serial == serial {
+				return true
+			}
+		}
+		return false
 	})
-	if err != nil {
-		return nil, err
-	}
-	return s.findOnePNR(ctx, string(q))
 }
 
 func (s *Postgres) FindPNRByExternalLocator(ctx context.Context, owner, value string) (*pnr.PNR, error) {
 	if value == "" {
 		return nil, nil
 	}
-	loc := map[string]any{"value": value}
-	if owner != "" {
-		loc["owner"] = owner
-	}
-	q, err := json.Marshal(map[string]any{"locators": []any{loc}})
-	if err != nil {
-		return nil, err
-	}
-	return s.findOnePNR(ctx, string(q))
+	return s.findOnePNR(ctx, keyOfLocator(owner, value), func(p *pnr.PNR) bool {
+		for _, l := range p.Locators {
+			if l.Value == value && (owner == "" || l.Owner == owner) {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 func (s *Postgres) FindPNRsByFlight(ctx context.Context, flightKey, wireDate string, limit int) ([]*pnr.PNR, error) {
@@ -1243,38 +1239,23 @@ func (s *Postgres) findOnFlight(ctx context.Context, flightKey, wireDate string,
 		limit = 10000
 	}
 
-	// Containment matches exactly, and carriers write the same flight with and
-	// without leading zeros, so every spelling has to be asked for.
-	args := make([]any, 0, 8)
-	for _, n := range flightNumberVariants(number) {
-		seg := map[string]any{"carrier": carrier, "flight_num": n}
-		if wireDate != "" {
-			seg["wire_date"] = strings.ToUpper(wireDate)
-		}
-		q, err := json.Marshal(map[string]any{"segments": []any{seg}})
-		if err != nil {
-			return nil, err
-		}
-		args = append(args, string(q))
-	}
-
-	// Containment is the index's answer, not the question's: it will match a
-	// segment this node has already cancelled, and it ignores segment type. So
-	// it narrows, and SegmentOnFlight decides. That means the rows returned are
-	// a superset, and stopping at the first page could report fewer bookings on
-	// a flight than are really on it -- which is the class of quiet wrong
-	// answer these lookups exist to remove. Page until the rows run out.
+	// The key of a flight has its number with no leading zero, and its
+	// date in capitals: each spelling of the flight is 1 key. The key
+	// narrows, and SegmentOnFlight decides. The key is of a segment of
+	// any status and any type, so the rows are a superset, and stopping at
+	// the first page could report fewer bookings on a flight than are
+	// really on it -- which is the class of quiet wrong answer these
+	// lookups exist to remove. Page until the rows run out.
 	//
 	// The search is a subquery of its own (foundBy): a page is the newest
-	// rows of what the containment finds, and the order of a page does not
-	// choose how the rows are found.
-	sql := onFlightSQL(len(args))
+	// rows of what the key finds, and the order of a page does not choose
+	// how the rows are found.
+	key := []string{keyOfFlight(carrier, number, wireDate)}
 
 	const page = 500
 	var out []*pnr.PNR
 	for offset := 0; len(out) < limit; offset += page {
-		rows, err := s.pool.Query(ctx, sql, append(append([]any{}, args...),
-			string(pnr.StatusCancelled), ever, s.node, page, offset)...)
+		rows, err := s.pool.Query(ctx, onFlightSQL, key, string(pnr.StatusCancelled), ever, s.node, page, offset)
 		if err != nil {
 			return nil, err
 		}
@@ -1319,25 +1300,6 @@ func splitFlightKey(key string) (carrier, number string) {
 		return "", ""
 	}
 	return key[:2], key[2:]
-}
-
-// flightNumberVariants returns the spellings of a flight number seen on the
-// wire: bare, and zero-padded to three and four digits.
-func flightNumberVariants(number string) []string {
-	bare := strings.TrimLeft(number, "0")
-	if bare == "" {
-		bare = "0"
-	}
-	seen := map[string]bool{}
-	var out []string
-	for _, n := range []string{bare, fmt.Sprintf("%03s", bare), fmt.Sprintf("%04s", bare)} {
-		n = strings.ReplaceAll(n, " ", "0")
-		if !seen[n] {
-			seen[n] = true
-			out = append(out, n)
-		}
-	}
-	return out
 }
 
 func (s *Postgres) FindPNRsStale(ctx context.Context, before time.Time, limit int) ([]*pnr.PNR, error) {

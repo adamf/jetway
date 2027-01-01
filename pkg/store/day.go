@@ -222,14 +222,10 @@ func (s *Mem) HoldingsOnDate(ctx context.Context, carrier, wireDate string, fn f
 // The rows come as a stream in the order of their ids, and the book is
 // never in memory.
 //
-// Containment narrows and pnrOnDay decides, as in findOnFlight. Containment
-// finds each record that has a segment with the carrier and with the wire
-// date in upper case. It also finds a cancelled segment and a segment that
-// is not an air segment, and pnrOnDay refuses those.
-//
-// Containment is exact, as it is in findOnFlight. A segment that is stored
-// with a wire date that is not in upper case is in no answer of this store,
-// by day or by flight.
+// The key of the day narrows and pnrOnDay decides, as in findOnFlight. The
+// key finds each record that has a segment with the carrier and with the
+// wire date, in capitals or not. It also finds a cancelled segment and a
+// segment that is not an air segment, and pnrOnDay refuses those.
 //
 // The read holds 1 connection of the pool until it ends. fn can use the
 // store, and each call that it makes takes a second connection.
@@ -240,15 +236,11 @@ func (s *Postgres) PNRsOnDate(ctx context.Context, carrier, wireDate string, fn 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	q, err := dayContains(carrier, wireDate)
-	if err != nil {
-		return err
-	}
 	rows, err := s.pool.Query(ctx,
 		`SELECT id, state, version FROM pnr
-		 WHERE node=$1 AND status <> $2 AND state @> $3::jsonb
+		 WHERE node=$1 AND status <> $2 AND keys @> $3
 		 ORDER BY id`,
-		s.node, string(pnr.StatusCancelled), q)
+		s.node, string(pnr.StatusCancelled), []string{keyOfDay(carrier, wireDate)})
 	if err != nil {
 		return dayErr(ctx, err)
 	}
@@ -282,21 +274,12 @@ func (s *Postgres) PNRsOnDate(ctx context.Context, carrier, wireDate string, fn 
 	return nil
 }
 
-// dayContains is the containment that narrows a read to the records with a
-// segment of a carrier on a wire date, as JSON. See PNRsOnDate.
-func dayContains(carrier, wireDate string) (string, error) {
-	q, err := json.Marshal(map[string]any{"segments": []any{map[string]any{
-		"carrier": carrier, "wire_date": strings.ToUpper(wireDate),
-	}}})
-	return string(q), err
-}
-
 // HoldingsOnDate implements HoldingsReader for the view of this node, with
 // 1 query. The rows come as a stream in the order in which the database
 // finds them, and the query has no sort.
 //
 // The query asks for the segments of each record and not for its state.
-// Containment narrows and pnrOnDay decides, as in PNRsOnDate. The query
+// The key of the day narrows and pnrOnDay decides, as in PNRsOnDate. The query
 // leaves out a cancelled record by the column of its status, which the
 // store writes with the state. The id is the column, as it is where
 // PNRsOnDate names a record that it cannot decode.
@@ -310,14 +293,10 @@ func (s *Postgres) HoldingsOnDate(ctx context.Context, carrier, wireDate string,
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	q, err := dayContains(carrier, wireDate)
-	if err != nil {
-		return err
-	}
 	rows, err := s.pool.Query(ctx,
 		`SELECT id, coalesce(state->>'record_locator', ''), state->'segments' FROM pnr
-		 WHERE node=$1 AND status <> $2 AND state @> $3::jsonb`,
-		s.node, string(pnr.StatusCancelled), q)
+		 WHERE node=$1 AND status <> $2 AND keys @> $3`,
+		s.node, string(pnr.StatusCancelled), []string{keyOfDay(carrier, wireDate)})
 	if err != nil {
 		return dayErr(ctx, err)
 	}

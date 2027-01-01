@@ -4,9 +4,11 @@ import (
 	"context"
 	"embed"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -105,6 +107,11 @@ func migrateThrough(ctx context.Context, s *Postgres, through int) error {
 		if through > 0 && m.Version > through {
 			break
 		}
+		if step := beforeMigration[m.Version]; step != nil {
+			if err := step(ctx, s); err != nil {
+				return fmt.Errorf("store: the step before migration %s: %w", m.Name, err)
+			}
+		}
 		err := s.tx(ctx, func(tx pgx.Tx) error {
 			// Two processes booting against one database take turns: the
 			// lock serialises them and the re-check inside it makes the
@@ -129,6 +136,67 @@ func migrateThrough(ctx context.Context, s *Postgres, through int) error {
 		if err != nil {
 			return fmt.Errorf("store: apply migration %s: %w", m.Name, err)
 		}
+	}
+	return nil
+}
+
+// beforeMigration is the steps of the store that run before the SQL of a
+// migration. A migration is 1 transaction. A step is for work that must
+// not be 1 transaction: it runs each time until its migration is applied,
+// and thus it must do no harm when a part of it is done.
+var beforeMigration = map[int]func(context.Context, *Postgres) error{
+	11: fillPNRKeys,
+}
+
+// fillPNRKeys fills the keys of each record that has none (migration 0010
+// has the column, the function and the index). It updates 1 partition in 1
+// transaction, and thus the locks of the rows of a partition are free
+// before the next partition starts. A reader is not stopped. A writer of a
+// row waits until the fill of that row's partition ends.
+//
+// A fill that stops, or 2 fills at 1 time, do no harm: a row that has its
+// keys is not written again. A record that is written while the fill runs
+// has its keys from the trigger.
+//
+// Each row of a partition is written 1 time, and the partition holds the
+// old copy of each row until a vacuum. On 438,213 records, nearly all in
+// 1 partition, the fill took 2 minutes 43 seconds and the table went from
+// 620 MB to 1,286 MB (CHANGELOG.md).
+func fillPNRKeys(ctx context.Context, s *Postgres) error {
+	rows, err := s.pool.Query(ctx, `
+		SELECT c.oid::regclass::text
+		FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid
+		WHERE i.inhparent = 'pnr'::regclass
+		ORDER BY 1`)
+	if err != nil {
+		return err
+	}
+	var parts []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			rows.Close()
+			return err
+		}
+		parts = append(parts, name)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	started := time.Now()
+	var filled int64
+	for _, part := range parts {
+		// The name is from the catalogue, with its quotes.
+		tag, err := s.pool.Exec(ctx, `UPDATE ONLY `+part+` SET keys = jetway_pnr_keys(state) WHERE keys IS NULL`)
+		if err != nil {
+			return fmt.Errorf("fill the keys of %s: %w", part, err)
+		}
+		filled += tag.RowsAffected()
+	}
+	if filled > 0 {
+		slog.Info("store: the keys of the records are filled", "partitions", len(parts), "records", filled,
+			"took", time.Since(started).Round(time.Millisecond).String())
 	}
 	return nil
 }

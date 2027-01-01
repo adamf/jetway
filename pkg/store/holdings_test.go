@@ -300,10 +300,7 @@ func TestHoldingsInPostgresStayInTheirNodeAndRefuseWhatTheyCannotDecode(t *testi
 // carrier, as the database of a platform that hosts 2 carriers has.
 //
 // Each record has a remark of 1,100 characters, and its state is more than
-// 1,024 bytes, as the state of a booking with a ticket is. PostgreSQL keeps
-// no histogram of a column whose values are wider than that. With no
-// histogram it expects 1 record in 100 to match a containment, and that
-// figure is what made the lookups read the book.
+// 1,024 bytes, as the state of a booking with a ticket is.
 func bigNode(t testing.TB, pg *Postgres, records int) *Postgres {
 	t.Helper()
 	ctx := context.Background()
@@ -336,11 +333,12 @@ func bigNode(t testing.TB, pg *Postgres, records int) *Postgres {
 			}
 		}
 	}
-	// The planner has the statistics of the book, and the GIN index has
-	// each record in its tree, as they are after the autovacuum of a
-	// database that runs. Before it, the index keeps the new records in a
-	// list that each lookup reads to its end.
-	if _, err := pg.pool.Exec(ctx, `VACUUM (ANALYZE) pnr`); err != nil {
+	// The GIN index has each record in its tree, as it has after the
+	// vacuum of a database that runs. Before it, the index keeps the new
+	// records in a list that each lookup reads to its end. The vacuum
+	// gathers no statistics: the planner has none for the keys, as in the
+	// first minute after a load.
+	if _, err := pg.pool.Exec(ctx, `VACUUM pnr`); err != nil {
 		t.Fatalf("vacuum: %v", err)
 	}
 	return node
@@ -373,17 +371,12 @@ func buffersOf(t *testing.T, pg *Postgres, sql string, args ...any) int {
 // pages at the most. The same queries run through the store and give the
 // right answers.
 //
-// With the order and the limit beside the containment, the planner took
-// the rows in the order of an index and tested each record of the node.
-// The lookup of the ticket number then read each page of the node. With
-// the node as a test that an index has, the planner read each entry of the
-// node in that index, more than 60 pages here.
-//
-// The store asks for pages of 500 rows of a flight. In a book of this
-// size the planner expects 400 matches of 2 spellings, and the order of
-// the index is of no use to it for 500 rows. The test asks the same query
-// for a page of 5 rows, which is to the 400 as a page of 500 is to the
-// matches that the planner expects in a book of 2 million records.
+// The table is not analysed: the planner has no statistics for the keys,
+// as it has none in the first minute after a load. It then expects 1
+// record in 200 to have a key. With the order and the limit beside the
+// search, it took the rows in the order of an index and tested each
+// record of the node. With the node as a test that an index has, it read
+// each entry of the node in that index.
 func TestALookupInPostgresDoesNotReadTheBook(t *testing.T) {
 	pg := dayPostgres(t)
 	ctx := context.Background()
@@ -397,23 +390,20 @@ func TestALookupInPostgresDoesNotReadTheBook(t *testing.T) {
 		t.Fatalf("the book has %d pages: it is too small to tell a lookup from a read of the book", pages)
 	}
 	const most = 60
-	ticket := func(serial string) string {
-		return `{"tickets":[{"number":{"airline_code":"016","serial":"` + serial + `"}}]}`
-	}
-	flight := func(number string) string {
-		return `{"segments":[{"carrier":"UA","flight_num":"` + number + `","wire_date":"24JAN"}]}`
+	flight := func(number string, page int) []any {
+		return []any{[]string{keyOfFlight("UA", number, "24JAN")}, string(pnr.StatusCancelled), false, "big", page, 0}
 	}
 	for _, c := range []struct {
 		what string
 		sql  string
 		args []any
 	}{
-		{"a ticket number that no record has", findOneSQL, []any{ticket("9999999999"), "big"}},
-		{"the ticket number of the oldest record", findOneSQL, []any{ticket("0000000000"), "big"}},
-		{"a locator of another system that no record has", findOneSQL, []any{`{"locators":[{"value":"NOSUCH"}]}`, "big"}},
-		{"a flight with 40 bookings, in 2 spellings", onFlightSQL(2), []any{flight("7"), flight("0007"), string(pnr.StatusCancelled), false, "big", 500, 0}},
-		{"a page of 5 of a flight with 40 bookings, in 2 spellings", onFlightSQL(2), []any{flight("7"), flight("0007"), string(pnr.StatusCancelled), false, "big", 5, 0}},
-		{"a flight with no booking, in 3 spellings", onFlightSQL(3), []any{flight("9"), flight("009"), flight("9009"), string(pnr.StatusCancelled), false, "big", 500, 0}},
+		{"a ticket number that no record has", findOneSQL, []any{[]string{keyOfTicket("016", "9999999999")}, "big"}},
+		{"the ticket number of the oldest record", findOneSQL, []any{[]string{keyOfTicket("016", "0000000000")}, "big"}},
+		{"a locator of another system that no record has", findOneSQL, []any{[]string{keyOfLocator("", "NOSUCH")}, "big"}},
+		{"a flight with 40 bookings", onFlightSQL, flight("0007", 500)},
+		{"a page of 5 of a flight with 40 bookings", onFlightSQL, flight("7", 5)},
+		{"a flight with no booking", onFlightSQL, flight("9009", 500)},
 	} {
 		if got := buffersOf(t, pg, c.sql, c.args...); got > most {
 			t.Errorf("the lookup of %s read %d pages of a book of %d pages, want %d at the most", c.what, got, pages, most)

@@ -26,7 +26,6 @@ package avs
 
 import (
 	"fmt"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -171,33 +170,158 @@ type Recognizer struct {
 // decoder-depending-on-its-own-output failure this package now fuzzes for.
 const MaxSeats = 9999
 
-var (
-	// A flight line names the segment that following status lines apply to:
-	//   BA0175/27SEP/LHRJFK
-	flightRe = regexp.MustCompile(
-		`^(?:AVS +)?([A-Z0-9]{2}) ?(\d{1,4}[A-Z]?)[/ ]+(\d{2}[A-Z]{3})[/ ]+([A-Z]{3})[/ ]?([A-Z]{3})$`)
+// The 3 forms of a line. Each is read by a scanner that takes the same
+// lines as the regular expression beside it, which the tests keep as the
+// reference (scan_test.go). A carrier sends the availability of each flight
+// in each round, and a distribution system reads each line of each message.
+// With the regular expressions a line was matched 2 times, 1 time for its
+// unmapped codes and 1 time by its recognizer, and each match made a slice.
+//
+// A flight line names the segment that following status lines apply to:
+//
+//	BA0175/27SEP/LHRJFK
+//	^(?:AVS +)?([A-Z0-9]{2}) ?(\d{1,4}[A-Z]?)[/ ]+(\d{2}[A-Z]{3})[/ ]+([A-Z]{3})[/ ]?([A-Z]{3})$
+//
+// A status line carries one or more class/status pairs, each optionally
+// with a seat count for the numeric form:
+//
+//	Y/O J/C M/L4
+//	^([A-Z])[/ ]?([A-Z]{1,2})(\d{1,4})?$
+//
+// A self-contained line names the flight and one class:
+//
+//	BA0175 27SEP LHRJFK Y O4
+//	the flight line, then [/ ]+ and the status token
 
-	// A status line carries one or more class/status pairs, each optionally
-	// with a seat count for the numeric form:
-	//   Y/O J/C M/L4
-	statusTokenRe = regexp.MustCompile(`^([A-Z])[/ ]?([A-Z]{1,2})(\d{1,4})?$`)
+func isUpper(c byte) bool { return c >= 'A' && c <= 'Z' }
+func isDigit(c byte) bool { return c >= '0' && c <= '9' }
+func isSep(c byte) bool   { return c == '/' || c == ' ' }
 
-	// A self-contained line naming the flight and one class:
-	//   BA0175 27SEP LHRJFK Y O4
-	singleRe = regexp.MustCompile(
-		`^(?:AVS +)?([A-Z0-9]{2}) ?(\d{1,4}[A-Z]?)[/ ]+(\d{2}[A-Z]{3})[/ ]+([A-Z]{3})[/ ]?([A-Z]{3})[/ ]+([A-Z])[/ ]?([A-Z]{1,2})(\d{1,4})?$`)
-)
+// flightHead is the fields of a flight line.
+type flightHead struct{ carrier, number, date, board, off string }
+
+// scanHead reads a flight line from the start of s. It returns the fields
+// and what is left of s after the off point.
+func scanHead(s string) (h flightHead, rest string, ok bool) {
+	// (?:AVS +)? : a line that begins with AVS and a space has no other
+	// reading, because the carrier is 2 characters and a digit follows it.
+	if strings.HasPrefix(s, "AVS ") {
+		s = strings.TrimLeft(s[3:], " ")
+	}
+	// ([A-Z0-9]{2}) ?
+	if len(s) < 2 || !(isUpper(s[0]) || isDigit(s[0])) || !(isUpper(s[1]) || isDigit(s[1])) {
+		return h, "", false
+	}
+	h.carrier, s = s[:2], s[2:]
+	if len(s) > 0 && s[0] == ' ' {
+		s = s[1:]
+	}
+	// (\d{1,4}[A-Z]?)
+	n := 0
+	for n < len(s) && n < 4 && isDigit(s[n]) {
+		n++
+	}
+	if n == 0 {
+		return h, "", false
+	}
+	if n < len(s) && isUpper(s[n]) {
+		n++
+	}
+	h.number, s = s[:n], s[n:]
+	// [/ ]+(\d{2}[A-Z]{3})
+	if s, ok = skipSeps(s); !ok {
+		return h, "", false
+	}
+	if len(s) < 5 || !isDigit(s[0]) || !isDigit(s[1]) || !isUpper(s[2]) || !isUpper(s[3]) || !isUpper(s[4]) {
+		return h, "", false
+	}
+	h.date, s = s[:5], s[5:]
+	// [/ ]+([A-Z]{3})[/ ]?([A-Z]{3})
+	if s, ok = skipSeps(s); !ok {
+		return h, "", false
+	}
+	if len(s) < 3 || !isUpper(s[0]) || !isUpper(s[1]) || !isUpper(s[2]) {
+		return h, "", false
+	}
+	h.board, s = s[:3], s[3:]
+	if len(s) > 0 && isSep(s[0]) {
+		s = s[1:]
+	}
+	if len(s) < 3 || !isUpper(s[0]) || !isUpper(s[1]) || !isUpper(s[2]) {
+		return h, "", false
+	}
+	h.off, s = s[:3], s[3:]
+	return h, s, true
+}
+
+// skipSeps takes 1 separator or more from the start of s.
+func skipSeps(s string) (string, bool) {
+	n := 0
+	for n < len(s) && isSep(s[n]) {
+		n++
+	}
+	return s[n:], n > 0
+}
+
+// scanToken reads a status token that is the whole of s: a class, a status
+// code of 1 or 2 letters, and a count of 1 to 4 digits or no count.
+func scanToken(s string) (class, code, count string, ok bool) {
+	if len(s) < 2 || !isUpper(s[0]) {
+		return "", "", "", false
+	}
+	class, s = s[:1], s[1:]
+	if isSep(s[0]) {
+		s = s[1:]
+	}
+	n := 0
+	for n < len(s) && n < 2 && isUpper(s[n]) {
+		n++
+	}
+	if n == 0 {
+		return "", "", "", false
+	}
+	code, s = s[:n], s[n:]
+	if len(s) > 4 {
+		return "", "", "", false
+	}
+	for i := 0; i < len(s); i++ {
+		if !isDigit(s[i]) {
+			return "", "", "", false
+		}
+	}
+	return class, code, s, true
+}
+
+// scanFlight reads a line that is a flight line and no more.
+func scanFlight(line string) (flightHead, bool) {
+	h, rest, ok := scanHead(line)
+	return h, ok && rest == ""
+}
+
+// scanSingle reads a self-contained line: a flight line, 1 separator or
+// more, and 1 status token.
+func scanSingle(line string) (h flightHead, class, code, count string, ok bool) {
+	h, rest, ok := scanHead(line)
+	if !ok {
+		return h, "", "", "", false
+	}
+	if rest, ok = skipSeps(rest); !ok {
+		return h, "", "", "", false
+	}
+	class, code, count, ok = scanToken(rest)
+	return h, class, code, count, ok
+}
 
 func matchSingle(line string, ctx *context, p *Profile, now time.Time) ([]avail.Entry, bool) {
-	m := singleRe.FindStringSubmatch(line)
-	if m == nil {
+	h, class, code, count, ok := scanSingle(line)
+	if !ok {
 		return nil, false
 	}
-	depart, err := pnr.ResolveDate(m[3], now)
+	depart, err := pnr.ResolveDate(h.date, now)
 	if err != nil {
 		return nil, false
 	}
-	e, ok := p.entry(m[1], m[2], depart, m[4], m[5], m[6], m[7], m[8], now)
+	e, ok := p.entry(h.carrier, h.number, depart, h.board, h.off, class, code, count, now)
 	if !ok {
 		return nil, false
 	}
@@ -205,17 +329,17 @@ func matchSingle(line string, ctx *context, p *Profile, now time.Time) ([]avail.
 }
 
 func matchFlight(line string, ctx *context, p *Profile, now time.Time) ([]avail.Entry, bool) {
-	m := flightRe.FindStringSubmatch(line)
-	if m == nil {
+	h, ok := scanFlight(line)
+	if !ok {
 		return nil, false
 	}
-	depart, err := pnr.ResolveDate(m[3], now)
+	depart, err := pnr.ResolveDate(h.date, now)
 	if err != nil {
 		return nil, false
 	}
 	*ctx = context{
-		Carrier: m[1], FlightNum: m[2], WireDate: m[3],
-		Board: m[4], Off: m[5], Depart: depart, valid: true,
+		Carrier: h.carrier, FlightNum: h.number, WireDate: h.date,
+		Board: h.board, Off: h.off, Depart: depart, valid: true,
 	}
 	return nil, true
 }
@@ -228,16 +352,24 @@ func matchStatuses(line string, ctx *context, p *Profile, now time.Time) ([]avai
 	if len(fields) == 0 {
 		return nil, false
 	}
+	// The tokens of a line are of 1 flight: the key of the flight is made
+	// 1 time, and each entry has it with its own class. A class is 1
+	// capital letter, which is the form that a key has it in.
+	flight := avail.NewKey(ctx.Carrier, ctx.FlightNum, ctx.Depart, ctx.Board, ctx.Off, "")
 	var out []avail.Entry
-	for _, f := range fields {
-		m := statusTokenRe.FindStringSubmatch(f)
-		if m == nil {
+	for i, f := range fields {
+		class, code, count, ok := scanToken(f)
+		if !ok {
 			return nil, false // all-or-nothing: a partial match is not this line
 		}
-		e, ok := p.entry(ctx.Carrier, ctx.FlightNum, ctx.Depart, ctx.Board, ctx.Off,
-			m[1], m[2], m[3], now)
+		key := flight
+		key.Class = class
+		e, ok := p.entryAt(key, code, count, now)
 		if !ok {
 			continue
+		}
+		if out == nil {
+			out = make([]avail.Entry, 0, len(fields)-i)
 		}
 		out = append(out, e)
 	}
@@ -249,14 +381,19 @@ func matchStatuses(line string, ctx *context, p *Profile, now time.Time) ([]avai
 func (p *Profile) entry(carrier, flight string, depart time.Time,
 	board, off, class, code, count string, now time.Time) (avail.Entry, bool) {
 
+	if _, known := p.Status[code]; !known {
+		return avail.Entry{}, false
+	}
+	return p.entryAt(avail.NewKey(carrier, flight, depart, board, off, class), code, count, now)
+}
+
+// entryAt is entry for a key that is made already.
+func (p *Profile) entryAt(key avail.Key, code, count string, now time.Time) (avail.Entry, bool) {
 	status, known := p.Status[code]
 	if !known {
 		return avail.Entry{}, false
 	}
-	e := avail.Entry{
-		Key:    avail.NewKey(carrier, flight, depart, board, off, class),
-		Status: status, Source: avail.SourceAVS, AsOf: now,
-	}
+	e := avail.Entry{Key: key, Status: status, Source: avail.SourceAVS, AsOf: now}
 	if count != "" {
 		if n, err := strconv.Atoi(count); err == nil {
 			e.Seats, e.SeatsKnown = n, true
@@ -343,21 +480,24 @@ func (p *Profile) Parse(text string, now time.Time) *Message {
 // but has no meaning configured.
 func unmappedCodes(line string, p *Profile) []string {
 	var out []string
-	seen := map[string]bool{}
 	add := func(code string) {
-		if _, ok := p.Status[code]; ok || seen[code] {
+		if _, ok := p.Status[code]; ok {
 			return
 		}
-		seen[code] = true
+		for _, have := range out {
+			if have == code {
+				return
+			}
+		}
 		out = append(out, code)
 	}
-	if m := singleRe.FindStringSubmatch(line); m != nil {
-		add(m[7])
+	if _, _, code, _, ok := scanSingle(line); ok {
+		add(code)
 		return out
 	}
 	for _, f := range strings.Fields(line) {
-		if m := statusTokenRe.FindStringSubmatch(f); m != nil {
-			add(m[2])
+		if _, code, _, ok := scanToken(f); ok {
+			add(code)
 		}
 	}
 	return out

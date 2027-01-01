@@ -786,11 +786,100 @@ func (s *Station) Forget(ctx context.Context, k Key) error {
 }
 
 // snapshot deep-copies a flight for callers outside the lock.
+//
+// The copy is made field by field. It was made by writing the flight as
+// JSON and reading it back. A station makes a snapshot at each acceptance,
+// at each boarding and at each read of a flight, and each snapshot then
+// wrote and parsed the whole name list: for the passengers of 1 flight the
+// work grew with the square of their count.
+//
+// The copy is the flight that the JSON gave. The counters of the next
+// passenger and of the next boarding sequence are not copied, and the
+// seats that are occupied are not: restoreCounters works them out from
+// the passengers. A list or a table with nothing in it that the JSON left
+// out is no list in the copy. The tests of this package hold each snapshot
+// that they make to the copy by JSON (snapshotCheck).
 func (f *Flight) snapshot() *Flight {
-	b, _ := json.Marshal(f)
-	var c Flight
-	_ = json.Unmarshal(b, &c)
+	c := *f
+	c.nextID, c.nextSeq = 0, 0
+	if f.Cabin != nil {
+		c.Cabin = &Cabin{Layout: f.Cabin.Layout.clone()}
+	}
+	c.CheckInClosedAt, c.ClosedAt = cloneTime(f.CheckInClosedAt), cloneTime(f.ClosedAt)
+	c.Passengers = clones(f.Passengers)
+	c.PartsSeen = nil
+	if len(f.PartsSeen) > 0 {
+		c.PartsSeen = cloneMap(f.PartsSeen)
+	}
+	c.Alerts = append([]Alert(nil), f.Alerts...)
+	c.Load = f.Load.clone()
+	c.Reconciliation = f.Reconciliation.clone()
 	c.restoreCounters()
+	if snapshotCheck != nil {
+		snapshotCheck(f, &c)
+	}
+	return &c
+}
+
+// snapshotCheck, when it is not nil, is called with each flight and its
+// snapshot. The tests of this package set it.
+var snapshotCheck func(f, snapshot *Flight)
+
+// cloneTime is a copy of a time that can be absent.
+func cloneTime(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	c := *t
+	return &c
+}
+
+// cloneMap is a copy of a table. No table stays no table.
+func cloneMap[K comparable, V any](m map[K]V) map[K]V {
+	if m == nil {
+		return nil
+	}
+	c := make(map[K]V, len(m))
+	for k, v := range m {
+		c[k] = v
+	}
+	return c
+}
+
+// clone is a copy of a layout. The table of classes of a layout that has
+// none in it is no table, as JSON leaves it out.
+func (l CabinLayout) clone() CabinLayout {
+	c := CabinLayout{}
+	if l.Sections != nil {
+		c.Sections = make([]Section, len(l.Sections))
+		copy(c.Sections, l.Sections)
+	}
+	if len(l.Classes) > 0 {
+		c.Classes = cloneMap(l.Classes)
+	}
+	return c
+}
+
+// clone is a copy of a load.
+func (l *Load) clone() *Load {
+	if l == nil {
+		return nil
+	}
+	c := *l
+	c.ByCompartment, c.Holds = cloneMap(l.ByCompartment), cloneMap(l.Holds)
+	c.ULDs = append([]ULD(nil), l.ULDs...)
+	c.Violations = append([]string(nil), l.Violations...)
+	return &c
+}
+
+// clone is a copy of a reconciliation.
+func (r *Reconciliation) clone() *Reconciliation {
+	if r == nil {
+		return nil
+	}
+	c := *r
+	c.Unaccompanied = append([]BagRef(nil), r.Unaccompanied...)
+	c.NotLoaded = append([]BagRef(nil), r.NotLoaded...)
 	return &c
 }
 
