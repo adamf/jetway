@@ -83,6 +83,10 @@ type Node struct {
 	// (ReloadPeers) is dialled under it; nil before Start.
 	runMu  sync.Mutex
 	runCtx context.Context
+	// unhook takes each callback that this node gave a metrics registry
+	// out of it again. Close runs them.
+	hooksMu sync.Mutex
+	unhook  []func()
 }
 
 // Options are the knobs the scenario suite needs and jetwayd does not.
@@ -266,10 +270,10 @@ func (n *Node) Start(ctx context.Context) error {
 	}
 
 	n.registerRuntimeMetrics()
-	metrics.Default.OnCollect(func() {
+	n.hook(metrics.Default.OnCollect(func() {
 		metrics.Gauge("jetway_availability_entries", "availability beliefs currently held",
 			nil, float64(n.Gateway.Avail.Len()))
-	})
+	}))
 	go n.purgeAvailability(ctx)
 	go n.Sweeper.Run(ctx, time.Minute)
 	return nil
@@ -423,7 +427,26 @@ func (n *Node) releaseLease() {
 	n.holding.Store(false)
 }
 
+// hook keeps the function that takes 1 callback of this node out of a
+// metrics registry, for Close.
+func (n *Node) hook(remove func()) {
+	n.hooksMu.Lock()
+	n.unhook = append(n.unhook, remove)
+	n.hooksMu.Unlock()
+}
+
+// Close releases the lease, closes the listeners and the store, and takes
+// the node's callbacks out of the metrics registry. The registry is of the
+// process: it held each node that was closed with its callbacks in it, with
+// the gateway and the availability cache of that node.
 func (n *Node) Close() {
+	n.hooksMu.Lock()
+	unhook := n.unhook
+	n.unhook = nil
+	n.hooksMu.Unlock()
+	for _, remove := range unhook {
+		remove()
+	}
 	n.releaseLease()
 	for _, in := range n.listeners {
 		in.Close() //nolint:errcheck

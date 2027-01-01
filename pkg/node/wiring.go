@@ -415,7 +415,7 @@ func (n *Node) startDemo(ctx context.Context) (*demo.RunningFleet, error) {
 // registerRuntimeMetrics exposes the numbers worth alerting on.
 func (n *Node) registerRuntimeMetrics() {
 	sp, router := n.Spool, n.Router
-	metrics.Default.OnCollect(func() {
+	n.hook(metrics.Default.OnCollect(func() {
 		metrics.Gauge("jetway_egress_retry_queue", "messages awaiting redelivery", nil,
 			float64(router.QueueDepth()))
 		if sp == nil {
@@ -430,7 +430,7 @@ func (n *Node) registerRuntimeMetrics() {
 			metrics.Gauge("jetway_spool_oldest_seconds", "age of the oldest unpersisted message",
 				nil, age.Seconds())
 		}
-	})
+	}))
 }
 
 // purgeAvailability drops beliefs that have gone stale or whose flight has

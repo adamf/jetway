@@ -5,6 +5,31 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
+## v0.1.144 — A metrics registry gives back the way to take a hook out, and a node that is closed is let go
+- `pkg/metrics`, `pkg/node`, `pkg/inventory`: a process that built and
+  closed a node kept the node for as long as it ran. `Registry.OnCollect`
+  puts a callback in the registry, and the registry had no way to take a
+  callback out. `metrics.Default` is a variable of the package. A node
+  puts 2 callbacks in it at `Start`, for the availability cache and for
+  the retry queue with the spool, and each holds the node: its gateway,
+  its availability cache, its store. `Inventory.Publish` puts 1 more, and
+  it holds the inventory with what its `Capacity`, `Authorized` and
+  `Network` can reach. A long process that closes nodes, a host of many
+  carriers or a test suite, grew by each node that it ever closed. A
+  simulator that booted and stopped 10 worlds held the 10 worlds.
+- `pkg/metrics`: `OnCollect` now returns a function that takes the
+  callback out. A caller that does not use the result compiles as before,
+  and keeps the fault. `Registry.Hooks` is the count of the callbacks.
+- `pkg/inventory`: `Publish` returns that function. Call it when the
+  inventory is no longer used. The last values of the 3 gauges stay on
+  the page.
+- `pkg/node`: `Close` takes the node's 2 callbacks out of the registry.
+  `TestANodeThatIsClosedLeavesNoHookAndIsLetGo` builds, starts and closes
+  5 nodes: the registry has the callbacks that it had before, and weak
+  pointers to the nodes and to their gateways are nil after a
+  collection.
+- These 3 were each caller of `OnCollect` in jetway.
+
 ## v0.1.143 — A security fix: 1 message does not end a node, a count of a message has a bound, and a request for seats does not go below 0
 - `pkg/dcs`, `pkg/node`, `pkg/spool`: this is a security fix. A passenger
   name list of 86 bytes ended the process. A name with the element `.L/`

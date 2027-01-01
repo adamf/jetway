@@ -2,9 +2,11 @@ package metrics
 
 import (
 	"math"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
+	"weak"
 )
 
 func TestCounterAndLabels(t *testing.T) {
@@ -99,4 +101,72 @@ func TestConcurrentUse(t *testing.T) {
 	if !strings.Contains(r.String(), `c{peer="BA"} 5000`) {
 		t.Errorf("lost increments under concurrency:\n%s", r.String())
 	}
+}
+
+// A hook that is taken out is not called at the next collection, and the
+// hooks beside it are called as before, in their order. The function that
+// takes a hook out can be called 2 times, and the registry then holds the
+// hooks that it held before the hook came.
+func TestAHookThatIsTakenOutIsNotCalledAgain(t *testing.T) {
+	r := NewRegistry()
+	var calls []string
+	r.OnCollect(func() { calls = append(calls, "first") })
+	remove := r.OnCollect(func() { calls = append(calls, "second") })
+	r.OnCollect(func() { calls = append(calls, "third") })
+	if r.Hooks() != 3 {
+		t.Fatalf("the registry holds %d hooks, want 3", r.Hooks())
+	}
+	_ = r.String()
+	if got := strings.Join(calls, " "); got != "first second third" {
+		t.Fatalf("a collection called %q, want first second third", got)
+	}
+	calls = nil
+	remove()
+	if r.Hooks() != 2 {
+		t.Fatalf("after a hook is taken out the registry holds %d hooks, want 2", r.Hooks())
+	}
+	_ = r.String()
+	if got := strings.Join(calls, " "); got != "first third" {
+		t.Errorf("the collection after a hook is taken out called %q, want first third", got)
+	}
+	remove()
+	if r.Hooks() != 2 {
+		t.Errorf("a second call took another hook out: the registry holds %d, want 2", r.Hooks())
+	}
+	// The hook of a second registry is not the hook of the first.
+	other := NewRegistry()
+	otherRemove := other.OnCollect(func() {})
+	otherRemove()
+	if r.Hooks() != 2 || other.Hooks() != 0 {
+		t.Errorf("the registries hold %d and %d hooks, want 2 and 0", r.Hooks(), other.Hooks())
+	}
+}
+
+// The registry does not hold what a hook can reach after the hook is
+// taken out. The hook of this test reads a value of 1 MB. A weak pointer
+// to the value is nil after 2 collections, and it is not nil while the
+// hook is in the registry.
+func TestTheRegistryLetsGoOfWhatAHookThatIsTakenOutHeld(t *testing.T) {
+	r := NewRegistry()
+	hook, w := hookThatHolds()
+	remove := r.OnCollect(hook)
+	hook = nil
+	runtime.GC()
+	runtime.GC()
+	if w.Value() == nil {
+		t.Fatal("the registry does not hold what its hook reads: the test holds the registry to nothing")
+	}
+	remove()
+	runtime.GC()
+	runtime.GC()
+	if w.Value() != nil {
+		t.Error("the registry still holds what a hook read, after the hook is taken out")
+	}
+}
+
+// hookThatHolds is a hook that reads a value of 1 MB, and a weak pointer
+// to that value. Nothing but the hook holds the value.
+func hookThatHolds() (func(), weak.Pointer[[1 << 20]byte]) {
+	v := new([1 << 20]byte)
+	return func() { _ = v[0] }, weak.Make(v)
 }

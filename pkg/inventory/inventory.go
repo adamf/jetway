@@ -406,8 +406,13 @@ func (inv *Inventory) Decide(ctx context.Context, p *pnr.PNR, peer *gateway.Peer
 // read at scrape time rather than kept, because a day is a hundred thousand
 // cabins and the operator wants the shape, not each one; the per-cabin
 // figure revenue management works from is Snapshot.
-func (inv *Inventory) Publish(r *metrics.Registry) {
-	r.OnCollect(func() {
+//
+// It returns a function that takes the gauges' callback out of the
+// registry. Call it when the inventory is no longer used: the registry
+// holds the inventory until then, and with it what Capacity, Authorized and
+// Network can reach. The last values of the 3 gauges stay in the registry.
+func (inv *Inventory) Publish(r *metrics.Registry) (unpublish func()) {
+	return r.OnCollect(func() {
 		inv.mu.Lock()
 		defer inv.mu.Unlock()
 		sold, waiting, full := 0, 0, 0

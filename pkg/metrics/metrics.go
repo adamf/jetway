@@ -106,8 +106,12 @@ type Registry struct {
 	mu         sync.RWMutex
 	families   map[string]*family
 	order      []string
-	collectors []func()
+	collectors []*collector
 }
+
+// collector is 1 callback of OnCollect. It is a pointer so that the
+// registry can find it again to take it out.
+type collector struct{ fn func() }
 
 // NewRegistry returns an empty registry.
 func NewRegistry() *Registry {
@@ -190,10 +194,42 @@ func (r *Registry) Observe(name, help string, l Labels, v float64) {
 
 // OnCollect registers a callback run immediately before each scrape, for values
 // that are cheaper to read on demand than to keep updated.
-func (r *Registry) OnCollect(fn func()) {
+//
+// It returns a function that takes the callback out of the registry. Call
+// it when the thing that the callback reads is closed. The registry holds
+// each callback that is not taken out, and with it each thing that the
+// callback can reach: Default lives as long as the process. A process that
+// builds and closes nodes, and does not take their callbacks out, keeps
+// each node that it ever closed. The function can be called 2 times. A
+// scrape that runs at the moment of the call can still run the callback 1
+// time.
+func (r *Registry) OnCollect(fn func()) (remove func()) {
+	c := &collector{fn: fn}
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.collectors = append(r.collectors, fn)
+	r.collectors = append(r.collectors, c)
+	r.mu.Unlock()
+	return func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		for i, have := range r.collectors {
+			if have != c {
+				continue
+			}
+			// A new list, so that the old one holds the callback for no
+			// longer than a scrape that has it.
+			kept := make([]*collector, 0, len(r.collectors)-1)
+			kept = append(kept, r.collectors[:i]...)
+			r.collectors = append(kept, r.collectors[i+1:]...)
+			return
+		}
+	}
+}
+
+// Hooks is the count of the callbacks of OnCollect that the registry holds.
+func (r *Registry) Hooks() int {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return len(r.collectors)
 }
 
 func floatBits(v float64) uint64 { return math.Float64bits(v) }
@@ -203,13 +239,13 @@ func fromBits(b uint64) float64 { return math.Float64frombits(b) }
 // Write renders the registry in Prometheus text exposition format.
 func (r *Registry) Write(w *strings.Builder) {
 	r.mu.RLock()
-	collectors := append([]func(){}, r.collectors...)
+	collectors := append([]*collector{}, r.collectors...)
 	r.mu.RUnlock()
 
 	// Collectors run first: one may create a metric family that does not exist
 	// yet, and snapshotting before they run would omit it from this scrape.
-	for _, fn := range collectors {
-		fn()
+	for _, c := range collectors {
+		c.fn()
 	}
 
 	r.mu.RLock()
