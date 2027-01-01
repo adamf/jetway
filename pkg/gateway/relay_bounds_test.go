@@ -52,6 +52,32 @@ func TestTheAFTNRelayDoesNotSendAMessageBackDownItsLink(t *testing.T) {
 	}
 }
 
+// A link that is no trunk can have 2 units behind it. A message from 1
+// of them to the other comes up the link and goes back down it: the
+// rule of the trunk is not for it. A carrier's "ready" to a flow manager
+// comes so, from the node that has the towers and the flow manager.
+func TestTheAFTNRelaySendsAMessageToAnotherUnitOfItsLink(t *testing.T) {
+	st := store.NewMem()
+	g := New(Identity{Designator: "1S", TTYAddress: "SWIRM1S", Name: "switch"},
+		st, NewBus(16), slog.New(slog.NewTextHandler(io.Discard, nil)), []byte("aftn"))
+	g.Relay = true
+	g.AddPeer(&Peer{Name: "ATC", Format: store.FormatAFTN, TTYAddress: "XCHDD2S", AFTN: true})
+	var sent atomic.Int64
+	g.Sender = SenderFunc(func(_ context.Context, peer string, _ []byte) error {
+		if peer == "ATC" {
+			sent.Add(1)
+		}
+		return nil
+	})
+	res, err := g.IngestWith(context.Background(), "ATC", []byte("ZCZC ABC001\nFF EUCHZMFP\n010000 EGKKZPZX\nTEXT\nNNNN\n"), IngestOptions{Transport: "link"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sent.Load() != 1 || res.Status != store.StatusApplied {
+		t.Fatalf("a message from 1 unit of a link to another unit of it: %d sends down the link, status %s (%v); want 1 and applied", sent.Load(), res.Status, res.Err)
+	}
+}
+
 // The sequence check follows a bounded count of channels, with names of
 // 8 letters at the most. The name of a channel is the sender's text:
 // 500 messages with 500 names of 60 KB were 500 keys and 31 MiB for the

@@ -1111,14 +1111,17 @@ func (g *Gateway) relayAFTN(ctx context.Context, from *Peer, msg *store.Message,
 		if peer.Name == from.Name && normaliseAddress(a) == normaliseAddress(from.TTYAddress) {
 			continue
 		}
-		if linkOf(peer) == from.Name {
-			// The link that the message came on serves this addressee,
-			// and has delivered to it or does not know it. An addressee
-			// that no carrier claims goes to the link marked aftn: until
-			// v0.1.146 also when the message came from that link, and 2
-			// switches that each marked the trunk to the other sent 1
-			// message between them without end.
-			g.trace(msg.ID, "relay", "skipping "+a+": served by the link this arrived from")
+		if from.Trunk && linkOf(peer) == from.Name {
+			// The switch at the other end of the trunk serves this
+			// addressee, and has delivered to it or does not know it. An
+			// addressee that no carrier claims goes to the link marked
+			// aftn: until v0.1.146 also when the message came down that
+			// link from another switch, and 2 switches that each marked
+			// the trunk to the other sent 1 message between them without
+			// end. A link that is no trunk can have 2 units behind it, a
+			// tower and a flow manager on 1 circuit, and a message from 1
+			// to the other goes back down it, as before.
+			g.trace(msg.ID, "relay", "skipping "+a+": served by the switch this arrived from")
 			continue
 		}
 		if _, err := g.Send(ctx, peer, msg.Raw, "relay/"+dec.Kind, "", msg.ID); err != nil {

@@ -66,8 +66,10 @@ last item says what to set to keep what a node had.
   tenant at `POST /api/admin/retire`. The store with no node drops the
   partitions, as before.
 - `pkg/gateway`: the AFTN relay does not send a message back down the
-  link that it came on, and the sequence check follows 4,096 channels
-  with names of 8 letters at the most. `pkg/ingress`: a listener goes on
+  trunk that it came on: the switch at the other end has delivered it.
+  A link that is no trunk can have 2 units behind it, and a message from
+  1 to the other goes back down it, as before. The sequence check
+  follows 4,096 channels with names of 8 letters at the most. `pkg/ingress`: a listener goes on
   after an error of accept, with a wait of 5 ms to 1 s. Before, 1 such
   error ended the listener for the life of the process.
 - What a user of an older version sets to keep what the node had.

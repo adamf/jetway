@@ -8,6 +8,7 @@ import (
 
 	"github.com/adamf/jetway/pkg/airimp"
 	"github.com/adamf/jetway/pkg/edifact"
+	"github.com/adamf/jetway/pkg/iatci"
 	"github.com/adamf/jetway/pkg/padis"
 	"github.com/adamf/jetway/pkg/pnr"
 	"github.com/adamf/jetway/pkg/store"
@@ -725,6 +726,46 @@ func TestANetworkLinkSaysACouponsStatusForItsOwnCarriers(t *testing.T) {
 		}
 		if !ok && (res.Err == nil || !strings.Contains(res.Err.Error(), "the link "+link+" does not speak for the carrier IB: its ticket control is refused")) {
 			t.Errorf("IB's word on the link %s: %s, %v; want a refusal that names the link and IB", link, res.Status, res.Err)
+		}
+	}
+}
+
+// On a link that names no carrier, the party of the answer to a through
+// check-in is the sender of its interchange, and the link is held to the
+// carriers that it speaks for. The node passes the answer to its
+// departure control only from a link that speaks for that carrier.
+func TestANetworkLinkGivesTheAnswerToAThroughCheckInForItsOwnCarriers(t *testing.T) {
+	ctx := context.Background()
+	answer := func(from string) []byte {
+		ic, err := iatci.BuildDCRCKA(&iatci.CheckInResponse{Status: "H", Flight: iatci.Flight{Carrier: from, Number: "100"}}, padis.BuildOptions{
+			Sender: edifact.Party{ID: from, Qualifier: "ZZ"}, Recipient: edifact.Party{ID: "BA", Qualifier: "ZZ"},
+			ControlRef: "REF1", MessageRef: "1", Charset: edifact.CharsetUNOA,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := ic.Encode(edifact.EncodeOptions{SegmentPerLine: true, Charset: edifact.CharsetUNOA})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	for link, ok := range map[string]bool{"ib-net": true, "aa-net": false, "quiet-net": false} {
+		gw, _ := sellingNode(t)
+		gw.AddPeer(&Peer{Name: "ib-net", Format: store.FormatEDIFACT, TTYAddress: "XCHDD1X", SpeaksFor: []string{"IB"}})
+		gw.AddPeer(&Peer{Name: "aa-net", Format: store.FormatEDIFACT, TTYAddress: "XCHDD2X", SpeaksFor: []string{"AA"}})
+		gw.AddPeer(&Peer{Name: "quiet-net", Format: store.FormatEDIFACT, TTYAddress: "XCHDD3X"})
+		heard := 0
+		gw.ThroughCheckInResponses = func(context.Context, *Peer, *iatci.CheckInResponse) { heard++ }
+		res, err := gw.Ingest(ctx, link, answer("IB"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok && (res.Status != store.StatusApplied || heard != 1) {
+			t.Errorf("IB's answer on the link %s, which speaks for IB: %s, %v, heard %d times; want applied and heard 1 time", link, res.Status, res.Err, heard)
+		}
+		if !ok && (heard != 0 || res.Err == nil || !strings.Contains(res.Err.Error(), "the link "+link+" does not speak for the carrier IB: its answer to a through check-in is refused")) {
+			t.Errorf("IB's answer on the link %s: %s, %v, heard %d times; want a refusal that names the link and IB, and heard 0 times", link, res.Status, res.Err, heard)
 		}
 	}
 }
