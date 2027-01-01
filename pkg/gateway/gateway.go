@@ -1181,6 +1181,11 @@ func (g *Gateway) applyAvailability(ctx context.Context, msg *store.Message, dec
 
 // apply folds a decoded message into a record, retrying on a version conflict.
 func (g *Gateway) apply(ctx context.Context, peer *Peer, msg *store.Message, dec *decoded, res *Result, opts IngestOptions) error {
+	// A partner that divided its booking is not asking for seats: the
+	// record here is divided the same way (divide.go).
+	if isDivide(dec) {
+		return g.applyDivide(ctx, peer, msg, dec, res)
+	}
 	const maxAttempts = 5
 	var lastErr error
 	for attempt := 0; attempt < maxAttempts; attempt++ {

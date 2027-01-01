@@ -5,6 +5,48 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
+## v0.1.147 — A carrier divides its record when a partner says that it divided its booking
+- `pkg/gateway`: a partner that divides a booking sends a carrier with an
+  EDIFACT link a divide advisory: a PAOREQ with an EQN and the locators
+  of the 2 halves, the passengers who moved and the seats of the record
+  that they moved to (`padis.BuildDivide`). The receiver had no path for
+  it. The advisory was applied as an ordinary request to the 1 record
+  that the carrier holds for the whole party, and the segment took the
+  seats of the half that moved. A party of 3 that was divided into 2 and
+  1 left the carrier with a record of 1 seat. The inventory still counted
+  3 seats, which is right: nobody gave a seat back. So 2 passengers had a
+  seat in the count and no booking that held it.
+- `pkg/gateway`: the receiver now divides its own record the same way
+  (`pkg/gateway/divide.go`). The passengers whom the advisory names move
+  to a new record, which has the partner's locator for its new half.
+  Each half holds the seats of its own passengers, and the seats of the 2
+  halves are the seats of the record before. The inventory is not asked
+  and not told: no seat is sold and none comes back. The store records
+  the division in 1 write (`DividePNR`), with the event `split` on the
+  record that stays and `split_created` on the new one.
+- `pkg/gateway`: an advisory that names a passenger whom the record does
+  not have is refused, and the record stays as it was. An advisory never
+  makes a record: before, such a message made a booking with a request
+  for a seat.
+- Tests: `TestACarrierDividesItsRecordWhenASystemDividesIts` (a record of
+  3 passengers and 3 seats: after the advisory it has 2 passengers and 2
+  seats, a new record has the third passenger and 1 seat, and the same
+  interchange a second time is a duplicate) and
+  `TestADivisionOfAPassengerWhoIsNotInTheRecordIsRefused`. Each fails
+  with the new branch taken out.
+- Not done: the partner is not told the locator of the carrier's new
+  record. Its half that moved still carries the locator of the record
+  that it was divided from, so a later message about that half names
+  both records at the carrier. An advisory that comes again with a new
+  control reference is refused, because the passengers that it names are
+  no longer in the record. A carrier with a teletype link is not told of
+  a division: the divide of AIRIMP is not built.
+- Found by wholesky: in a world that sells for a day, a reading of the
+  bookings against the inventories had 1 flight of 120 to 400 with more
+  seats in the count than its bookings held. Each was the leg on a
+  carrier with an EDIFACT link of a party that a distribution system had
+  divided.
+
 ## v0.1.146 — A security fix: a link speaks for its own carrier, a switch bounds the copies of a message, and a node with an admin token guards each read
 Each change of this version is one that a node in production meets. The
 last item says what to set to keep what a node had.
