@@ -249,6 +249,7 @@ func (t *TCP) Start(ctx context.Context, h Handler) error {
 
 	// seq counts the connections in the order in which they are accepted.
 	var seq uint64
+	var pause time.Duration
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
@@ -259,8 +260,13 @@ func (t *TCP) Start(ctx context.Context, h Handler) error {
 			if errors.As(err, &ne) && ne.Timeout() {
 				continue
 			}
-			return err
+			if !acceptAgain(ctx, err, &pause) {
+				return err
+			}
+			t.log.Warn("accept failed; the listener goes on", "err", err, "pause", pause)
+			continue
 		}
+		pause = 0
 		// A full house closes the door rather than the process: sockets
 		// and goroutines are what a stranger exhausts first.
 		if t.conns.Load() >= int64(t.maxConns) {
@@ -624,4 +630,29 @@ func helloFramer(f framer) framer {
 		return c
 	}
 	return f
+}
+
+// acceptAgain says whether a listener goes on after an error of Accept,
+// and waits before it does: 5 ms at first, 2 times as long after each
+// error that follows, 1 s at the most. A listener that is closed does
+// not go on. Until v0.1.146 each error but a timeout ended the
+// listener for the life of the process, and the node went on with no
+// listener: a stranger who held the process at its limit of open files
+// for a moment closed its door to each partner.
+func acceptAgain(ctx context.Context, err error, pause *time.Duration) bool {
+	if errors.Is(err, net.ErrClosed) || ctx.Err() != nil {
+		return false
+	}
+	switch {
+	case *pause == 0:
+		*pause = 5 * time.Millisecond
+	case *pause < time.Second:
+		*pause = min(2**pause, time.Second)
+	}
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(*pause):
+		return true
+	}
 }

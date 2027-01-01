@@ -66,7 +66,12 @@ type HTTPSink struct {
 	Client *http.Client
 }
 
-var defaultClient = &http.Client{Timeout: 10 * time.Second}
+// The client follows no redirect: a notice goes to the address of the
+// configuration, and a service that answers with another address does
+// not get the passenger's notice posted there.
+var defaultClient = &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
+}}
 
 // Deliver implements Sink.
 func (s HTTPSink) Deliver(ctx context.Context, n Notice) error {

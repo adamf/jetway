@@ -5,6 +5,99 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
+## v0.1.146 — A security fix: a link speaks for its own carrier, a switch bounds the copies of a message, and a node with an admin token guards each read
+Each change of this version is one that a node in production meets. The
+last item says what to set to keep what a node had.
+- `pkg/gateway`, `pkg/config`: a link speaks for the carrier of its own
+  peer. A schedule message, an availability message and a reply to a
+  request are the words of a carrier. Before, the node compared the
+  carrier that such a message names with nothing: a partner with a good
+  link of its own cancelled another carrier's flight in the node's book
+  with an ASM, opened another carrier's flight for sale with an AVS, and
+  confirmed a segment that the other carrier had not answered. Now the
+  node refuses such a message from a link that does not speak for the
+  carrier, with the counter `jetway_spoke_for_refused_total` and a line
+  of the log that names the link and the carrier. The check is before
+  the relay, so a switch makes it for the traffic that it passes on. A
+  request, a cancel by the seller and a status that the seller holds
+  are not the carrier's words, and pass as before. The new key
+  `speaks_for` of a peer is a list of carriers, or `"*"` for each
+  carrier: a link to a switch or to a network has it. A message is
+  refused whole when 1 of the carriers that it speaks as is not the
+  link's. On a link that names no carrier, the sender of a message of
+  ticket control, or of the answer to a through check-in, is the party
+  that speaks, and is held to the link's carriers in the same way.
+- `pkg/gateway`, `pkg/typeb`: a switch sends 1 copy of a message for
+  each address that it names, 1 time, and refuses a message with more
+  than 32 addresses (`routing.max_addresses`). Before, 1 message of
+  200 KB that named 1 address 10,000 times made 10,000 sends to that
+  subscriber's link, 1.9 GiB, and 10,001 lines of the log. The figure 32
+  is from memory of the practice of the Type B networks and was not
+  read on a page for this version.
+- `pkg/gateway`: a message has the bound of its format: 65,536 bytes of
+  Type B and 16,384 of AFTN (`routing.max_typeb_bytes`,
+  `routing.max_aftn_bytes`). The formats give 4,096 and 2,100, and a
+  link that follows them can set those. The bound of a frame, 4 MiB,
+  was the only bound, and the work of a message is not linear in its
+  size: the apply step of a sell of 256 KiB took 68 s. At the new bound
+  it is about 4 s. The step itself is not changed.
+- `pkg/egress`, `pkg/notify`: the `https_post` egress and the HTTP sink
+  of the notices follow no redirect. A partner that answered 307 had
+  the message posted again at the address that it gave, which could be
+  the node's own console on loopback. No redirect at all, and not only
+  none to another host: the address of a partner is in the
+  configuration, and an answer of the partner does not change it.
+- `pkg/node`, `pkg/transport`, `pkg/egress`: a `tls` block on a
+  `link_dial` egress is the TLS of the link. Before, the block was read
+  and not used: the node dialled in the clear and sent the hello with
+  the token of the link. A `tcp_dial` egress with a `tls` block now
+  names the server in its handshake: before, each handshake failed.
+- `pkg/api`, `pkg/config`: with an admin token set, each request of the
+  API needs it. Before, the stream of events, the insights, the
+  operations desk, the departure control, the status, the flights and
+  the availability answered with no token, and the stream has each
+  record that changes. `http.open_reads` names the reads that stay
+  open for a public board. A request that changes the node and that a
+  browser marks as from another site is refused, with or without a
+  token: a page of any site posted to a console on loopback.
+- `pkg/store`: the retention of the view of 1 system deletes the
+  records of that system. Before, it dropped the partitions of the
+  database, and the admin token of 1 tenant deleted the records of each
+  tenant at `POST /api/admin/retire`. The store with no node drops the
+  partitions, as before.
+- `pkg/gateway`: the AFTN relay does not send a message back down the
+  link that it came on, and the sequence check follows 4,096 channels
+  with names of 8 letters at the most. `pkg/ingress`: a listener goes on
+  after an error of accept, with a wait of 5 ms to 1 s. Before, 1 such
+  error ended the listener for the life of the process.
+- What a user of an older version sets to keep what the node had.
+  - A node behind a switch or a network: `speaks_for: ["*"]` on the
+    peer of that link, or the list of the carriers whose schedules,
+    availability and replies come down it. Without it the node refuses
+    each of them from that link. A direct link to a carrier needs
+    nothing when its peer has that `carrier`.
+  - A switch: `speaks_for` on each trunk to another switch, and on each
+    link of a system that passes on what carriers send.
+  - A node whose partners send more than 32 addresses in a message, or
+    a Type B message over 64 KiB: `routing.max_addresses`,
+    `routing.max_typeb_bytes`.
+  - A node with an admin token and a public board: `http.open_reads`
+    with the reads of the board, from `/api/status`, `/api/flights`,
+    `/api/availability`, `/api/stream`, `/api/insights`, `/api/ops`,
+    `/api/dcs/`. The console's own page has no place for the token, and
+    reads nothing of the API on a node with a token and no such list.
+  - A partner endpoint of `https_post` that answers with a redirect:
+    its final address in the configuration.
+  - A `link_dial` peer with a `tls` block: the files of the block must
+    be there, and the far end must take TLS. The node does not start
+    without the files.
+  - A node that ran the retention for a whole shared database through 1
+    system's API: the retention of the store with no node, which
+    `jetwayctl retire` of the deployment's own node does.
+- Not in this version: the duplicate key that a forged origin and
+  number take from the true message, the MATIP listener's limits, and
+  the text of pkg/tfm/route.go that grows line by line.
+
 ## v0.1.145 — The lookups of the PostgreSQL store read the keys of a record, the parser of availability status messages reads a line with a scanner, and the snapshot of a flight in departure control is a copy field by field
 - `pkg/store`: the write of a record cost too much. Each lookup asked for
   the records whose whole state contains a part, and a GIN index

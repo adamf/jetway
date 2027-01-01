@@ -70,6 +70,14 @@ const DefaultMaxLines = 60
 // truncate or reject such a message, so Encode refuses to build one.
 const DefaultMaxBytes = 4096
 
+// MaxAddresses is the most addresses of 1 message that a gateway takes
+// when it has no bound of its own. The address part of a Type B message
+// is a few lines of 8 addresses, and the practice of the networks gives
+// a message 32 addresses at the most. That figure is from memory of the
+// practice and was not read on a page for this version: a gateway has
+// its own bound for a network that allows another count.
+const MaxAddresses = 32
+
 // PDMIndicator marks a message as a possible duplicate.
 const PDMIndicator = "PDM"
 

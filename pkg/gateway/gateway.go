@@ -60,6 +60,12 @@ type Peer struct {
 	Name string
 	// Carrier is the designator whose segments this peer is authoritative for.
 	Carrier string
+	// SpeaksFor is the carriers that this link may speak for: a schedule,
+	// an availability and a reply to a request are the words of a carrier,
+	// and the gateway takes them from a link that speaks for that carrier
+	// (speaks.go). Empty is the link's own Carrier. "*" is each carrier:
+	// a link to a switch, or to a system that passes on what others sent.
+	SpeaksFor []string
 	// Format is the wire encoding this peer speaks.
 	Format store.Format
 	// SequenceWrap is the number this link's channel counter returns to after
@@ -278,6 +284,18 @@ type Gateway struct {
 	// own originator address.
 	Relay bool
 
+	// MaxAddresses is the most addresses of 1 Type B message. A message
+	// with more is refused and goes to nobody. 0 is typeb.MaxAddresses.
+	// A switch sends a copy for each address of a message, so the count
+	// is what 1 message of 1 sender makes the switch send.
+	MaxAddresses int
+	// MaxTypeBBytes and MaxAFTNBytes are the most bytes of 1 message of
+	// each format. A larger message is refused before it is parsed. 0 is
+	// DefaultMaxTypeBBytes and DefaultMaxAFTNBytes. The bound of a frame
+	// on a link is for each format, and is much larger.
+	MaxTypeBBytes int
+	MaxAFTNBytes  int
+
 	mu    sync.RWMutex
 	peers map[string]*Peer
 	// byCarrier routes an outbound message for a carrier to the link that
@@ -388,6 +406,9 @@ type Delivery struct {
 	// did not take it, and sends it when the link does. Err then says why
 	// it waits, and the addressee is not lost.
 	Queued bool `json:"queued,omitempty"`
+	// Repeat reports that the message names the address 2 times or more,
+	// and that this is not a second copy: it is the delivery of the first.
+	Repeat bool `json:"repeat,omitempty"`
 }
 
 // Fanout delivers one message to every address on its priority line.
@@ -411,8 +432,19 @@ func (g *Gateway) Fanout(ctx context.Context, tb *typeb.Message, raw []byte,
 	// five-address broadcast into twenty-five deliveries, and that is what
 	// saturated it.
 	sentOn := map[string]string{}
+	// An address that the message names 2 times gets 1 copy. Until
+	// v0.1.146 each repeat was a send: 1 message that named 1 address
+	// 10,000 times made 10,000 sends to that subscriber's link.
+	copyOf := map[string]int{}
 	for _, d := range tb.Destinations {
 		addr := d.String()
+		if first, repeat := copyOf[normaliseAddress(addr)]; repeat {
+			del := out[first]
+			del.Repeat = true
+			out = append(out, del)
+			continue
+		}
+		copyOf[normaliseAddress(addr)] = len(out)
 		switch {
 		case g.IsSelf(addr):
 			out = append(out, Delivery{Address: addr, Self: true})
@@ -682,6 +714,22 @@ func (g *Gateway) process(ctx context.Context, peer *Peer, msg *store.Message, r
 		res.Status = store.StatusRejected
 		g.trace(msg.ID, "rejected", "test indicator set")
 		return nil
+	}
+
+	// The words of a carrier come from a link that speaks for it. The
+	// check is before the relay: the switch is the node that knows which
+	// link a message came on, and a node behind it does not.
+	// The whole message is refused when 1 of its carriers is not the
+	// link's: a message is applied whole or not at all.
+	for _, w := range append(spokenFor(dec), saidOnANetwork(peer, dec)...) {
+		if peer.speaksFor(w.carrier) {
+			continue
+		}
+		metrics.Counter("jetway_spoke_for_refused_total", "messages refused because their link does not speak for the carrier that they speak as",
+			metrics.Labels{"peer": peer.Name})
+		g.Log.Warn("a link spoke for a carrier that it may not speak for: the message is refused",
+			"link", peer.Name, "carrier", w.carrier, "what", w.what, "message", msg.ID)
+		return fmt.Errorf("gateway: the link %s does not speak for the carrier %s: its %s is refused", peer.Name, w.carrier, w.what)
 	}
 
 	// Transit traffic: addresses on this message that belong to other links.
@@ -1061,6 +1109,16 @@ func (g *Gateway) relayAFTN(ctx context.Context, from *Peer, msg *store.Message,
 			continue
 		}
 		if peer.Name == from.Name && normaliseAddress(a) == normaliseAddress(from.TTYAddress) {
+			continue
+		}
+		if linkOf(peer) == from.Name {
+			// The link that the message came on serves this addressee,
+			// and has delivered to it or does not know it. An addressee
+			// that no carrier claims goes to the link marked aftn: until
+			// v0.1.146 also when the message came from that link, and 2
+			// switches that each marked the trunk to the other sent 1
+			// message between them without end.
+			g.trace(msg.ID, "relay", "skipping "+a+": served by the link this arrived from")
 			continue
 		}
 		if _, err := g.Send(ctx, peer, msg.Raw, "relay/"+dec.Kind, "", msg.ID); err != nil {
@@ -2064,12 +2122,25 @@ func flightMatches(seg *pnr.Segment, flightKey string, sm *ssim.Message) bool {
 // The finding goes on the message as a diagnostic rather than raising an
 // error: the message in hand is fine, and it is the hole behind it that needs
 // somebody.
+// maxChannelName and maxChannels bound the sequence check: the longest
+// channel name that is followed, and the most channels of a node.
+const (
+	maxChannelName = 8
+	maxChannels    = 4096
+)
+
 func (g *Gateway) checkSequence(peer *Peer, msg *store.Message, dec *decoded) {
 	if dec.TypeB == nil || dec.TypeB.Channel == "" {
 		return
 	}
 	channel, seq, ok := typeb.ParseChannel(dec.TypeB.Channel)
 	if !ok {
+		return
+	}
+	// A channel is a few letters, and a link has a few channels. The
+	// name is the sender's text: until v0.1.146 each new name was a key
+	// for the life of the process, of any length.
+	if len(channel) > maxChannelName {
 		return
 	}
 	key := peer.Name + "|" + channel
@@ -2079,6 +2150,10 @@ func (g *Gateway) checkSequence(peer *Peer, msg *store.Message, dec *decoded) {
 		g.seq = map[string]int{}
 	}
 	last, seen := g.seq[key]
+	if !seen && len(g.seq) >= maxChannels {
+		g.seqMu.Unlock()
+		return
+	}
 	g.seq[key] = seq
 	g.seqMu.Unlock()
 

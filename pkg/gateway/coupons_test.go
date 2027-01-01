@@ -30,7 +30,9 @@ func liftNode(t *testing.T) (*Gateway, *sentTo) {
 	gw.Queues = &queue.Manager{Store: st, Log: log}
 	gw.AddPeer(&Peer{Name: "1J", Carrier: "1J", Format: store.FormatEDIFACT, TTYAddress: "LONRM1J"})
 	gw.AddPeer(&Peer{Name: "AA", Carrier: "AA", Format: store.FormatTypeB, TTYAddress: "DFWRMAA"})
-	gw.AddPeer(&Peer{Name: "net", Format: store.FormatEDIFACT, TTYAddress: "XCHDD1X"})
+	// The link to the network carries the word of each carrier, and says
+	// so (speaks.go).
+	gw.AddPeer(&Peer{Name: "net", Format: store.FormatEDIFACT, TTYAddress: "XCHDD1X", SpeaksFor: []string{"*"}})
 	sent := newSentTo()
 	gw.Sender = sent.sender()
 	return gw, sent
@@ -629,7 +631,7 @@ func TestTheIssuerAndTheCarrierAgreeOnACoupon(t *testing.T) {
 	issuer := New(Identity{Designator: "1J", TTYAddress: "LONRM1J", Name: "jetway"}, ist, NewBus(100), log, []byte("secret"))
 	issuer.Queues = &queue.Manager{Store: ist, Log: log}
 	issuer.AddPeer(&Peer{Name: "BA", Carrier: "BA", Format: store.FormatEDIFACT, TTYAddress: "LHRRMBA"})
-	issuer.AddPeer(&Peer{Name: "net", Format: store.FormatEDIFACT, TTYAddress: "XCHDD1X"})
+	issuer.AddPeer(&Peer{Name: "net", Format: store.FormatEDIFACT, TTYAddress: "XCHDD1X", SpeaksFor: []string{"*"}})
 	fromIssuer := newSentTo()
 	issuer.Sender = fromIssuer.sender()
 	now := time.Now().UTC()

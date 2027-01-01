@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/adamf/jetway/pkg/store"
@@ -30,17 +31,29 @@ func TestAdminTokenGuardsRecordsAndChanges(t *testing.T) {
 	if code := try(http.MethodGet, "/healthz", ""); code != http.StatusOK {
 		t.Errorf("GET /healthz should stay open, got %d", code)
 	}
-	for _, p := range []string{"/api/status", "/api/flights", "/api/availability", "/api/journeys?x=1"} {
+	// Each read of the API needs the token, but for the reads that the
+	// node's list names for a public board. Until v0.1.146 the status,
+	// the flights, the availability, the stream, the insights, the
+	// operations desk and the departure control were open with a token
+	// set.
+	public := &Server{AdminToken: "s3cret", OpenReads: []string{"/api/status", "/api/dcs/", "/api/admin/", "/metrics", ""}}
+	for _, p := range []string{"/api/status", "/api/flights", "/api/availability", "/api/stream", "/api/insights", "/api/ops", "/api/dcs/flights", "/api/dcs/flight/BA0117/16DEC", "/api/journeys?x=1"} {
 		req := httptest.NewRequest(http.MethodGet, p, nil)
-		if p == "/api/journeys?x=1" {
-			if !guarded(req) {
-				t.Errorf("GET %s should be guarded: it lists bookings", p)
-			}
-			continue
+		if !s.guarded(req) {
+			t.Errorf("GET %s needs the token on a node with no list of open reads", p)
 		}
-		if guarded(req) {
-			t.Errorf("GET %s should stay open", p)
+		open := p == "/api/status" || strings.HasPrefix(p, "/api/dcs/")
+		if public.guarded(req) == open {
+			t.Errorf("GET %s on a node whose list has /api/status and /api/dcs/: guarded %v, want %v", p, !open, !open)
 		}
+	}
+	for _, p := range []string{"/api/admin/export", "/api/pnrs"} {
+		if !public.guarded(httptest.NewRequest(http.MethodGet, p, nil)) {
+			t.Errorf("GET %s is open on a node whose list names /api/admin/", p)
+		}
+	}
+	if !public.guarded(httptest.NewRequest(http.MethodPost, "/api/status", nil)) {
+		t.Error("a POST to a path of the list of open reads needs the token")
 	}
 	guardedReads := []string{"/api/pnrs", "/api/pnr/ABC123", "/api/messages", "/api/message/x", "/api/admin/export", "/api/queues"}
 	for _, p := range guardedReads {

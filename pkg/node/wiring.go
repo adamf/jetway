@@ -184,7 +184,8 @@ func (n *Node) registerPeer(p config.Peer) error {
 		Name: p.Name, Carrier: p.Carrier, Format: format,
 		TTYAddress: p.TTYAddress, Addresses: p.Addresses, CONTRL: p.CONTRL,
 		ICAO: p.ICAO, AFTN: p.AFTN, Via: p.Egress.Via,
-		Trunk: p.Trunk || p.Egress.Type == "link_dial" && p.Egress.Role == "switch",
+		Trunk:     p.Trunk || p.Egress.Type == "link_dial" && p.Egress.Role == "switch",
+		SpeaksFor: p.SpeaksFor,
 	})
 	if p.Token != "" {
 		for _, t := range tcps {
@@ -239,9 +240,17 @@ func (n *Node) dialLink(p config.Peer) (egress.Sender, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A tls block on a link that this node dials is the TLS of that link.
+	// Until v0.1.146 the block was read and not used: the node dialled
+	// in the clear and sent the hello, with the token of the link in it.
+	linkTLS, err := egress.ClientTLS(p.Egress.TLS, p.Egress.Addr)
+	if err != nil {
+		return nil, fmt.Errorf("peer %s: %w", p.Name, err)
+	}
 	handler := n.Handler()
 	name := p.Name
 	c := &transport.Client{
+		TLS:    linkTLS,
 		Addr:   p.Egress.Addr,
 		Hello:  transport.Hello{Peer: n.Config.Identity.Designator, Role: p.Egress.Role, Format: p.Format, Token: p.Token},
 		Framer: framer,

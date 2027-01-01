@@ -3,6 +3,7 @@ package transport
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -325,8 +326,11 @@ func (s *Server) Close() error {
 
 // Client maintains an outbound link with automatic reconnection.
 type Client struct {
-	Addr      string
-	Hello     Hello
+	Addr  string
+	Hello Hello
+	// TLS, when set, is the TLS of the link: the client does the
+	// handshake before it sends the hello.
+	TLS       *tls.Config
 	Framer    Framer
 	Log       *slog.Logger
 	OnMessage Handler
@@ -382,6 +386,19 @@ func (c *Client) session(ctx context.Context) error {
 	conn, err := d.DialContext(ctx, "tcp", c.Addr)
 	if err != nil {
 		return err
+	}
+	if c.TLS != nil {
+		// The hello has the token of the link. With TLS configured it
+		// goes after the handshake, or it does not go.
+		tc := tls.Client(conn, c.TLS)
+		hctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		err := tc.HandshakeContext(hctx)
+		cancel()
+		if err != nil {
+			conn.Close()
+			return fmt.Errorf("transport: tls handshake with %s: %w", c.Addr, err)
+		}
+		conn = tc
 	}
 	// serve only notices cancellation between frames, and an idle link sees no
 	// frames. Closing the conn is what actually takes a quiet link down.

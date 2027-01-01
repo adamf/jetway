@@ -188,6 +188,31 @@ func looksLikeEDIFACT(raw []byte) bool {
 }
 
 // decode classifies and parses a captured message.
+// DefaultMaxTypeBBytes and DefaultMaxAFTNBytes are the bounds of 1
+// message when a gateway has none of its own. The format gives less: a
+// Type B message is 60 lines and under 4 KB (typeb.DefaultMaxBytes), and
+// an AFTN message is 2,100 characters. The defaults are 16 and 8 times
+// that, because a gateway did not hold its partners to the size before
+// and some networks carry longer messages. A link that follows the
+// standard sets 4096 and 2100.
+//
+// The bound is there because the work of a message is not linear in its
+// size: the apply step of a sell of 256 KiB of segments took 68 s, and
+// that of a name list of 256 KiB 14 s. At 64 KiB that is about 4 s and
+// 1 s. The bound of a frame, 4 MiB, was the only bound until v0.1.146.
+const (
+	DefaultMaxTypeBBytes = 16 * typeb.DefaultMaxBytes
+	DefaultMaxAFTNBytes  = 16384
+)
+
+// orDefault is a bound, or its default when it is not set.
+func orDefault(n, def int) int {
+	if n > 0 {
+		return n
+	}
+	return def
+}
+
 func (g *Gateway) decode(peer *Peer, msg *store.Message, opts IngestOptions) (*decoded, error) {
 	raw := msg.Raw
 	if len(bytes.TrimSpace(raw)) == 0 {
@@ -201,8 +226,14 @@ func (g *Gateway) decode(peer *Peer, msg *store.Message, opts IngestOptions) (*d
 	case looksLikeEDIFACT(raw):
 		d, err = g.decodeEDIFACT(peer, raw, opts)
 	case aftn.Looks(raw):
+		if max := orDefault(g.MaxAFTNBytes, DefaultMaxAFTNBytes); len(raw) > max {
+			return nil, fmt.Errorf("gateway: an AFTN message of %d bytes is over the bound of %d", len(raw), max)
+		}
 		d, err = g.decodeAFTN(peer, raw)
 	default:
+		if max := orDefault(g.MaxTypeBBytes, DefaultMaxTypeBBytes); len(raw) > max {
+			return nil, fmt.Errorf("gateway: a Type B message of %d bytes is over the bound of %d", len(raw), max)
+		}
 		d, err = g.decodeTypeB(peer, raw)
 	}
 	if d != nil {
@@ -397,6 +428,9 @@ func (g *Gateway) decodeTypeB(peer *Peer, raw []byte) (*decoded, error) {
 	tb, err := typeb.Parse(raw)
 	if err != nil {
 		return nil, fmt.Errorf("gateway: type b decode: %w", err)
+	}
+	if max := orDefault(g.MaxAddresses, typeb.MaxAddresses); len(tb.Destinations) > max {
+		return nil, fmt.Errorf("gateway: a Type B message with %d addresses is over the bound of %d", len(tb.Destinations), max)
 	}
 	d := &decoded{Format: store.FormatTypeB, TypeB: tb, ReplyTo: tb.Origin, peer: peer}
 	for _, x := range tb.Diagnostics {

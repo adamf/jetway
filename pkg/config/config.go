@@ -112,6 +112,16 @@ type Routing struct {
 	// traffic and the blame. Turn it on when this deployment is meant to be a
 	// switch, and only for links you would answer for.
 	Relay bool `yaml:"relay"`
+
+	// MaxAddresses is the most addresses of 1 Type B message; a message
+	// with more is refused. 0 is 32. A switch sends 1 copy for each
+	// address, so this is what 1 message of 1 sender makes it send.
+	MaxAddresses int `yaml:"max_addresses"`
+	// MaxTypeBBytes and MaxAFTNBytes are the most bytes of 1 message of
+	// each format; a larger one is refused before it is parsed. 0 is
+	// 65536 and 16384. The formats allow 4096 and 2100.
+	MaxTypeBBytes int `yaml:"max_typeb_bytes"`
+	MaxAFTNBytes  int `yaml:"max_aftn_bytes"`
 }
 
 // Identity is how this node names itself to partners.
@@ -175,6 +185,13 @@ type HTTP struct {
 	// console is as open as it always was, which is only right behind an
 	// operator's own network; $NAME reads the environment.
 	AdminToken string `yaml:"admin_token"`
+	// OpenReads is the reads of the API that need no admin token when
+	// one is set, as prefixes of paths: /api/status, /api/flights,
+	// /api/availability, /api/stream, /api/insights, /api/ops, /api/dcs/.
+	// It is for a public board. With no list, each request of the API
+	// needs the token. Until v0.1.146 these 7 were open with a token
+	// set: a node that showed them to the public names them here.
+	OpenReads []string `yaml:"open_reads"`
 }
 
 // TLS configures a listener's transport security.
@@ -364,6 +381,13 @@ type Peer struct {
 	// are the subscriber. Prefer TLS with client certificates where the
 	// links can carry them; the token is for the links that cannot.
 	Token string `yaml:"token"`
+	// SpeaksFor is the carriers that this link may speak for. A schedule
+	// message, an availability message and a reply to a request are the
+	// words of a carrier, and the node refuses them from a link that does
+	// not speak for that carrier. With no list a link speaks for its own
+	// carrier. A link to a switch, or to a system that passes on what
+	// others sent, names the carriers, or "*" for each carrier.
+	SpeaksFor []string `yaml:"speaks_for"`
 	// Trunk marks the link to another switch, whichever side dialled it.
 	// A message that arrived on a trunk is never sent back down it for a
 	// subscriber that switch serves. A link_dial egress with role

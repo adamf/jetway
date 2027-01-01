@@ -224,6 +224,9 @@ type Retired struct {
 // policy, and a day is a day for everyone in the book.
 func (s *Postgres) RetireBefore(ctx context.Context, cutoff time.Time) (Retired, error) {
 	var out Retired
+	if s.node != "" {
+		return s.retireOwn(ctx, cutoff)
+	}
 	var drop []string
 	// The catalogue prints a bound in the time zone of the session, so the
 	// bounds are read in a transaction that keeps UTC. On a server that
@@ -289,6 +292,32 @@ func (s *Postgres) RetireBefore(ctx context.Context, cutoff time.Time) (Retired,
 			}
 		}
 	}
+	return out, nil
+}
+
+// retireOwn is RetireBefore for the view of 1 system in a database that
+// several systems share: it deletes the records, the events and the
+// queue items of this system whose purge day has passed, and drops no
+// partition, because a partition has the rows of each system. Until
+// v0.1.146 a view retired the whole database: the admin token of 1
+// tenant, at POST /api/admin/retire, deleted the records of each tenant.
+// The store with no node drops the partitions, as before: that store is
+// the deployment's own.
+func (s *Postgres) retireOwn(ctx context.Context, cutoff time.Time) (Retired, error) {
+	var out Retired
+	if _, err := s.pool.Exec(ctx, `DELETE FROM pnr_event WHERE node = $1 AND purge_at < $2`, s.node, cutoff); err != nil {
+		return out, fmt.Errorf("store: retire events of %s: %w", s.node, err)
+	}
+	tag, err := s.pool.Exec(ctx, `DELETE FROM pnr WHERE node = $1 AND purge_at < $2`, s.node, cutoff)
+	if err != nil {
+		return out, fmt.Errorf("store: retire records of %s: %w", s.node, err)
+	}
+	out.Records = int(tag.RowsAffected())
+	tag, err = s.pool.Exec(ctx, `DELETE FROM queue_item q WHERE q.node = $1 AND NOT EXISTS (SELECT 1 FROM pnr p WHERE p.id = q.pnr_id)`, s.node)
+	if err != nil {
+		return out, fmt.Errorf("store: retire queue of %s: %w", s.node, err)
+	}
+	out.QueueItems = int(tag.RowsAffected())
 	return out, nil
 }
 

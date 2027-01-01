@@ -48,6 +48,13 @@ func TestTheNodeTellsPassengersWhenItsConfigurationNamesASink(t *testing.T) {
 	cfg = leasedConfig("host-a")
 	cfg.Lease.Enabled = false
 	cfg.Notify = config.Notify{Sink: "http", URL: srv.URL, Headers: map[string]string{"X-Key": "$JETWAY_TEST_NOTIFY_KEY"}}
+	// The cancellation of BA's flight comes over the link of 1G, which
+	// passes on what the carriers send, and says so.
+	for i := range cfg.Peers {
+		if cfg.Peers[i].Name == "1G" {
+			cfg.Peers[i].SpeaksFor = []string{"*"}
+		}
+	}
 	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)
 	}

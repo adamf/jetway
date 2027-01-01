@@ -165,6 +165,7 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger, opts Optio
 	n.Gateway.Log.Info("availability cache ready", "trust_window", n.Gateway.Avail.StaleAfter)
 
 	n.Gateway.Relay = cfg.Routing.Relay
+	n.Gateway.MaxAddresses, n.Gateway.MaxTypeBBytes, n.Gateway.MaxAFTNBytes = cfg.Routing.MaxAddresses, cfg.Routing.MaxTypeBBytes, cfg.Routing.MaxAFTNBytes
 	if n.Gateway.Relay {
 		log.Warn("address relay enabled",
 			"consequence", "messages addressed to other links will be forwarded",
@@ -216,6 +217,7 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger, opts Optio
 			Console:    cfg.HTTP.Console,
 			Metrics:    cfg.HTTP.Metrics,
 			AdminToken: adminToken,
+			OpenReads:  cfg.HTTP.OpenReads,
 			Ready: func(ctx context.Context) error {
 				if cfg.Lease.Enabled && !n.Holding() {
 					return fmt.Errorf("standing by: %s is held elsewhere", cfg.Identity.Designator)

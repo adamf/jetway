@@ -60,6 +60,11 @@ type Server struct {
 	// on every request that changes the system or reads its records; see
 	// guarded. Status, flights, availability and health stay open.
 	AdminToken string
+	// OpenReads is the reads of the API that need no admin token when
+	// one is set: prefixes of paths under /api/, such as /api/status or
+	// /api/dcs/. It is for a public board. Empty, each read of the API
+	// needs the token. A path under /api/admin is never open.
+	OpenReads []string
 	// streams counts open /api/stream subscribers, capped at maxStreams.
 	streams atomic.Int32
 	// Metrics serves /metrics.
@@ -149,17 +154,23 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/stream", s.stream)
 	s.dcsRoutes(mux)
 
-	return Secure(logRequests(s.Log, s.adminGate(mux)))
+	return Secure(logRequests(s.Log, crossSite(s.adminGate(mux))))
 }
 
 // maxStreams caps the consoles that may hold /api/stream open at once; a
 // browser that reconnects is not a problem, a script that opens thousands is.
 const maxStreams = 256
 
-// guarded says whether a request needs the admin token: anything that is
-// not a read, and the reads that expose records, messages, queues and the
-// export. Everything a public status board needs stays open.
-func guarded(r *http.Request) bool {
+// guarded says whether a request needs the admin token: each request
+// of the API and of the order endpoint, but for a read that the list
+// OpenReads names. The health, readiness and metrics routes and the
+// console's page are not of the API.
+//
+// Until v0.1.146 a fixed list of reads was guarded and each other read
+// was open, also with a token set: the stream of events, the insights,
+// the departure control and the operations desk. The stream has each
+// record that changes, with the names of its passengers.
+func (s *Server) guarded(r *http.Request) bool {
 	p := r.URL.Path
 	if !strings.HasPrefix(p, "/api/") && p != "/ndc" {
 		return false
@@ -167,13 +178,32 @@ func guarded(r *http.Request) bool {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		return true
 	}
-	for _, pre := range []string{"/api/admin/", "/api/pnrs", "/api/pnr/", "/api/messages", "/api/message/",
-		"/api/queues", "/api/queue/", "/api/carrier/", "/api/journeys"} {
-		if strings.HasPrefix(p, pre) {
-			return true
+	for _, open := range s.OpenReads {
+		if open != "" && strings.HasPrefix(open, "/api/") && !strings.HasPrefix(open, "/api/admin") && strings.HasPrefix(p, open) {
+			return false
 		}
 	}
-	return false
+	return true
+}
+
+// crossSite refuses a request that changes the node when a browser marks
+// it as from another site. A console with no admin token is on loopback
+// by default, and a browser on that machine reaches it for each page
+// that it shows: a form of another site posted a booking, a
+// cancellation, and a retention with a cutoff in the future. A browser
+// says where a request comes from in Sec-Fetch-Site, and a program sends
+// no such header.
+func crossSite(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		read := r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions
+		if !read && strings.EqualFold(r.Header.Get("Sec-Fetch-Site"), "cross-site") {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			io.WriteString(w, `{"error":"a request from a page of another site does not change this node"}`+"\n") //nolint:errcheck
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // adminGate enforces AdminToken on guarded requests; with no token set it
@@ -184,7 +214,7 @@ func (s *Server) adminGate(next http.Handler) http.Handler {
 	}
 	want := []byte(s.AdminToken)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if guarded(r) {
+		if s.guarded(r) {
 			got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 			if !ok || subtle.ConstantTimeCompare([]byte(got), want) != 1 {
 				w.Header().Set("WWW-Authenticate", `Bearer realm="jetway"`)

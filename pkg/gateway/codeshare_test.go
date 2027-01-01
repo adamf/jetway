@@ -632,7 +632,9 @@ func TestWhichMessageIsTheAnswerOfTheCarrierThatFlies(t *testing.T) {
 		{"over the network, with the leg held", "typeb-net", "DFWRMAA", "HK", 2},
 	} {
 		gw, sent := sellingNode(t)
-		gw.AddPeer(&Peer{Name: "typeb-net", Format: store.FormatTypeB, TTYAddress: "XCHDD1X"})
+		// The link to the network carries the words of each carrier, and
+		// says so (speaks.go).
+		gw.AddPeer(&Peer{Name: "typeb-net", Format: store.FormatTypeB, TTYAddress: "XCHDD1X", SpeaksFor: []string{"*"}})
 		ctx := context.Background()
 		soldUnderBA(t, gw, "MKT016", "AA", c.leg)
 		if c.name == "AA's locator is known" {
@@ -686,7 +688,9 @@ func TestADocumentThatATeletypeMessageBringsIsPassedOn(t *testing.T) {
 // "typeb-net" names no carrier and is a teletype link.
 func TestTheWordGoesOnAsEDIFACTDownATeletypeNetwork(t *testing.T) {
 	gw, sent := sellingNode(t)
-	gw.AddPeer(&Peer{Name: "typeb-net", Format: store.FormatTypeB, TTYAddress: "XCHDD1X"})
+	// The link to the network carries the word of each carrier, and says
+	// so (speaks.go).
+	gw.AddPeer(&Peer{Name: "typeb-net", Format: store.FormatTypeB, TTYAddress: "XCHDD1X", SpeaksFor: []string{"*"}})
 	ctx := context.Background()
 	soldUnderBA(t, gw, "MKT018", "IB", "HK")
 	advised(t, gw, "1000000001", "ADAM")
@@ -695,6 +699,33 @@ func TestTheWordGoesOnAsEDIFACTDownATeletypeNetwork(t *testing.T) {
 	}
 	if got := tkcreqTo(t, sent, "typeb-net"); len(got) != 1 || got[0].Coupons[0].Status != pnr.CouponFlown || divergences(t, gw) != 0 {
 		t.Errorf("down the network went %+v with %d divergences, want 1 request that the coupon is flown", got, divergences(t, gw))
+	}
+}
+
+// On a link that names no carrier, the party of a message of ticket
+// control is the sender of its interchange, which the message says. The
+// link is held to the carriers that it speaks for: until v0.1.146 a
+// network link with a list of carriers said a coupon's status as any
+// carrier.
+func TestANetworkLinkSaysACouponsStatusForItsOwnCarriers(t *testing.T) {
+	ctx := context.Background()
+	for link, ok := range map[string]bool{"ib-net": true, "aa-net": false, "quiet-net": false} {
+		gw, _ := sellingNode(t)
+		gw.AddPeer(&Peer{Name: "ib-net", Format: store.FormatTypeB, TTYAddress: "XCHDD1X", SpeaksFor: []string{"IB"}})
+		gw.AddPeer(&Peer{Name: "aa-net", Format: store.FormatTypeB, TTYAddress: "XCHDD2X", SpeaksFor: []string{"AA"}})
+		gw.AddPeer(&Peer{Name: "quiet-net", Format: store.FormatTypeB, TTYAddress: "XCHDD3X"})
+		soldUnderBA(t, gw, "MKT018", "IB", "HK")
+		advised(t, gw, "1000000001", "ADAM")
+		res, err := gw.Ingest(ctx, link, from(t, "IB", "1000000001", pnr.CouponFlown))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok && res.Status != store.StatusApplied {
+			t.Errorf("IB's word on the link %s, which speaks for IB: %s, %v; want applied", link, res.Status, res.Err)
+		}
+		if !ok && (res.Err == nil || !strings.Contains(res.Err.Error(), "the link "+link+" does not speak for the carrier IB: its ticket control is refused")) {
+			t.Errorf("IB's word on the link %s: %s, %v; want a refusal that names the link and IB", link, res.Status, res.Err)
+		}
 	}
 }
 

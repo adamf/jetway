@@ -120,14 +120,20 @@ func (m *MATIP) Start(ctx context.Context, h Handler) error {
 	go func() { <-ctx.Done(); ln.Close() }()
 	m.log.Info("matip ingress listening", "addr", ln.Addr().String(), "coding", m.cfg.Coding)
 
+	var pause time.Duration
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil
 			}
-			return err
+			if !acceptAgain(ctx, err, &pause) {
+				return err
+			}
+			m.log.Warn("accept failed; the listener goes on", "err", err, "pause", pause)
+			continue
 		}
+		pause = 0
 		go m.serve(ctx, conn, h)
 	}
 }

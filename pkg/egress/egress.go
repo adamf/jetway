@@ -63,26 +63,48 @@ func NewTCPDial(e config.Egress, log *slog.Logger) (*TCPDial, error) {
 	if err != nil {
 		return nil, err
 	}
-	var tc *tls.Config
-	if e.TLS != nil {
-		cert, err := tls.LoadX509KeyPair(e.TLS.Cert, e.TLS.Key)
-		if err != nil {
-			return nil, fmt.Errorf("egress: load client certificate: %w", err)
-		}
-		tc = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
-		if e.TLS.ClientCA != "" {
-			pem, err := os.ReadFile(e.TLS.ClientCA)
-			if err != nil {
-				return nil, fmt.Errorf("egress: read CA: %w", err)
-			}
-			pool := x509.NewCertPool()
-			if !pool.AppendCertsFromPEM(pem) {
-				return nil, fmt.Errorf("egress: CA %s contains no certificates", e.TLS.ClientCA)
-			}
-			tc.RootCAs = pool
-		}
+	tc, err := ClientTLS(e.TLS, e.Addr)
+	if err != nil {
+		return nil, err
 	}
 	return &TCPDial{addr: e.Addr, framer: f, tls: tc, log: log}, nil
+}
+
+// ClientTLS is the TLS of a connection that this node dials, from the
+// tls block of an egress, or nil with no block. The node presents its
+// certificate, checks the partner's against client_ca when there is one
+// and against the system's authorities when there is none, and checks
+// that the certificate is for the host of the address. Until v0.1.146
+// the configuration had no name of the server, and each handshake of a
+// tcp_dial egress with a tls block failed.
+func ClientTLS(t *config.TLS, addr string) (*tls.Config, error) {
+	if t == nil {
+		return nil, nil
+	}
+	cert, err := tls.LoadX509KeyPair(t.Cert, t.Key)
+	if err != nil {
+		return nil, fmt.Errorf("egress: load client certificate: %w", err)
+	}
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		host = addr
+	}
+	tc := &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12, ServerName: host}
+	if t.MinVersion == "1.3" {
+		tc.MinVersion = tls.VersionTLS13
+	}
+	if t.ClientCA != "" {
+		pem, err := os.ReadFile(t.ClientCA)
+		if err != nil {
+			return nil, fmt.Errorf("egress: read CA: %w", err)
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(pem) {
+			return nil, fmt.Errorf("egress: CA %s contains no certificates", t.ClientCA)
+		}
+		tc.RootCAs = pool
+	}
+	return tc, nil
 }
 
 func (t *TCPDial) Describe() string { return "tcp://" + t.addr }
@@ -172,8 +194,19 @@ func NewHTTPSPost(e config.Egress) (*HTTPSPost, error) {
 		}
 		tr.TLSClientConfig = tc
 	}
-	return &HTTPSPost{url: e.URL, client: &http.Client{Transport: tr, Timeout: 60 * time.Second}}, nil
+	// The message goes to the address of the configuration, and to no
+	// other. A partner's answer with a redirect is an answer of the
+	// partner: until v0.1.146 the client followed it. With 307 it posted
+	// the message again at the address that the partner gave, which could
+	// be this node's own console on loopback. With 302 it read that
+	// address, and its answer went into the error and the log. A redirect
+	// is now a send that failed.
+	return &HTTPSPost{url: e.URL, client: &http.Client{Transport: tr, Timeout: 60 * time.Second, CheckRedirect: NoRedirect}}, nil
 }
+
+// NoRedirect is the redirect rule of each client that posts to an
+// address of the configuration: it follows none.
+func NoRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 func (h *HTTPSPost) Describe() string { return h.url }
 

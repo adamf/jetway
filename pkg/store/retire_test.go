@@ -224,3 +224,45 @@ func TestADailyPartitionIsADayOfUTCInAnyTimeZone(t *testing.T) {
 		})
 	}
 }
+
+// The view of 1 system retires the records of that system. 2 systems
+// share a database. Until v0.1.146 the retention of either dropped the
+// partitions of both, and the admin token of 1 tenant deleted the
+// records of each tenant.
+func TestTheRetentionOfANodeKeepsTheRecordsOfTheOthers(t *testing.T) {
+	pg := dayPostgres(t)
+	ctx := context.Background()
+	ours, theirs := pg.Node("RETA"), pg.Node("RETB")
+	now := time.Now().UTC()
+	book := func(st *Postgres, locator string) {
+		rec := &pnr.PNR{RecordLocator: locator, Status: pnr.StatusOpen, CreatedAt: now, UpdatedAt: now,
+			Passengers: []pnr.Passenger{{Ref: 1, Surname: "DOE", Given: "JANE"}},
+			Segments:   []pnr.Segment{dayAir("UA", "100", "24JAN", "HK")}}
+		if err := st.CreatePNR(ctx, rec, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	book(ours, "OURS01")
+	book(ours, "OURS02")
+	book(theirs, "THEIRS")
+	count := func(st *Postgres) int {
+		var n int
+		if err := st.pool.QueryRow(ctx, `SELECT count(*) FROM pnr WHERE node = $1`, st.node).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	got, err := ours.RetireBefore(ctx, now.AddDate(100, 0, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Records != 2 || got.Partitions != 0 || count(ours) != 0 {
+		t.Errorf("the retention of the first system: %+v, %d of its records left; want 2 records, 0 partitions and 0 left", got, count(ours))
+	}
+	if count(theirs) != 1 {
+		t.Fatalf("the second system has %d records after the retention of the first, want 1", count(theirs))
+	}
+	if _, err := theirs.GetPNR(ctx, "THEIRS"); err != nil {
+		t.Errorf("the second system does not read its record: %v", err)
+	}
+}
