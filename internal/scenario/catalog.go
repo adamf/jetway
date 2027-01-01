@@ -2,6 +2,7 @@ package scenario
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -506,10 +507,25 @@ func TicketingDeadline() Scenario {
 			if err != nil {
 				return err
 			}
+			// The record can change after the carrier's answer: the gateway
+			// writes what follows the answer. A write with the version that
+			// was read is then refused, and a writer reads again and writes
+			// again, as each client of a store with versions does. Until
+			// v0.1.144 this scenario wrote 1 time: on 1 January 2027 it met
+			// such a write and failed with "store: version conflict".
 			deadline := time.Now().UTC().Add(-time.Hour)
-			rec.Ticketing = []pnr.Ticketing{{Text: "TKTL", Deadline: &deadline}}
-			if err := h.Store.UpdatePNR(ctx, rec, rec.Version, nil); err != nil {
-				return err
+			for try := 0; ; try++ {
+				rec.Ticketing = []pnr.Ticketing{{Text: "TKTL", Deadline: &deadline}}
+				err := h.Store.UpdatePNR(ctx, rec, rec.Version, nil)
+				if err == nil {
+					break
+				}
+				if !errors.Is(err, store.ErrConflict) || try == 5 {
+					return err
+				}
+				if rec, err = h.Store.GetPNR(ctx, rec.RecordLocator); err != nil {
+					return err
+				}
 			}
 			if _, err := h.SweepAt(ctx, time.Now().UTC()); err != nil {
 				return err

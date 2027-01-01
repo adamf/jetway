@@ -29,6 +29,13 @@ global airline traffic -- the widening exercise surface is the test plan.
   pointers to the nodes and to their gateways are nil after a
   collection.
 - These 3 were each caller of `OnCollect` in jetway.
+- `internal/scenario`: the scenario "ticketing-deadline" wrote a record
+  with the version that it read after the carrier's answer, 1 time. The
+  gateway can write the record after that answer, and the write was then
+  refused: `store: version conflict`. The scenarios are also the load
+  generator (`jetwayload`), so a run under load met it. The scenario now
+  reads again and writes again, as a client of a store with versions
+  does.
 
 ## v0.1.143 — A security fix: 1 message does not end a node, a count of a message has a bound, and a request for seats does not go below 0
 - `pkg/dcs`, `pkg/node`, `pkg/spool`: this is a security fix. A passenger
