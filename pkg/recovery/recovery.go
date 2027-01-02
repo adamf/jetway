@@ -62,8 +62,12 @@
 //   - A party is not divided. A party that loses a leg flies the legs
 //     before it and is carried on from that airport, on 1 or 2 flights of
 //     the carrier. No other carrier's flight is in the problem.
-//   - A ferry has pilots of its own, in its cost. A crew rides a flight of
-//     the carrier and takes no seat from a passenger.
+//   - A ferry has pilots of its own, in its cost. The problem says when
+//     those pilots are with an aircraft where it stands, or that none can
+//     come (Aircraft.FerryFrom), and the flight of the problem that they
+//     ride to it (Aircraft.FerryRide). After the aircraft has flown a flight,
+//     the solver has pilots for a ferry at each airport. A crew rides a
+//     flight of the carrier and takes no seat from a passenger.
 //   - A rate of an airport gives the hours' places to the flights in the
 //     order of their scheduled times.
 //   - The times of the flights have no uncertainty, and the day after is
@@ -151,6 +155,31 @@ type Aircraft struct {
 	// flights in the problem, and Free the minute from which it can leave.
 	At   string
 	Free int
+	// FerryFrom is the first minute at which the aircraft can leave At as
+	// a ferry, because its pilots are with it then: a crew that is at the
+	// aircraft, reserve pilots after their callout, or pilots who ride a
+	// flight to At. 0 is Problem.Now and Problem.FerryNotice. A value under
+	// 0 says no pilots can come to the aircraft at At: it flies no ferry
+	// from there, before a flight and at the end of the day. A ferry from
+	// At leaves at FerryFrom or later, and not before Problem.Now.
+	//
+	// The field is of the aircraft where it stands. When the aircraft has
+	// flown a flight of the problem, the field holds no more: a ferry then
+	// leaves after Problem.Turn and Problem.FerryNotice, at each airport.
+	// The solver does not know the pilots of an aircraft after a flight.
+	// A crew of Crews is of its flights and not of an aircraft, and it
+	// goes on with its duty on another aircraft.
+	FerryFrom int
+	// FerryRide is the ID of the flight of the problem that brings the
+	// pilots of a ferry to At, and "" when they ride no flight of the
+	// problem. A ferry from At then leaves Problem.Sit minutes after that
+	// flight lands in the plan, or later, and no earlier than FerryFrom
+	// gives. It does not fly when that flight does not fly, or when that
+	// flight is not flown before the flight that the ferry is for. The
+	// plan can cancel the flight, hold it, or give it to the aircraft that
+	// waits for the pilots: a minute alone cannot say that. A name that is
+	// no flight of the problem says no pilots come.
+	FerryRide string
 	// Must is the airport where the aircraft must be when the day ends: a
 	// maintenance station for a check that is due, or the airport where
 	// its line begins tomorrow. An aircraft that ends at another airport
@@ -314,7 +343,8 @@ type Problem struct {
 	// crew between 2 flights, and Connect of a passenger between 2
 	// flights. ReportLead is the minutes before its first leg at which a
 	// crew begins its duty. FerryNotice is the minutes from Now before a
-	// ferry can leave. MaxHold is the most minutes that the plan holds a
+	// ferry can leave, where Aircraft.FerryFrom gives no minute of its
+	// own. MaxHold is the most minutes that the plan holds a
 	// flight for passengers who connect.
 	Turn, Sit, Connect, ReportLead, FerryNotice, MaxHold int
 }

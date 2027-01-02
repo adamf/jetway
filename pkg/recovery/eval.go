@@ -64,6 +64,10 @@ type model struct {
 	apIdx  map[string]int32
 	acAt   []int32
 	acMust []int32
+	// acRide is the flight that brings the pilots of a ferry to each
+	// aircraft (Aircraft.FerryRide): noRide with none, and badRide for a
+	// name that is no flight of the problem.
+	acRide []int32
 	crAt   []int32
 	crMust []int32
 	// k is the most cabins that an aircraft has, and caps the seats of
@@ -155,6 +159,12 @@ func (m *model) newOutcome() *outcome {
 		acEnd: make([]int32, len(m.p.Aircraft)), crEnd: make([]int32, len(m.p.Crews)), acUsed: make([]bool, len(m.p.Aircraft)), crUsed: make([]bool, len(m.p.Crews))}
 }
 
+// The values of model.acRide that are no flight.
+const (
+	noRide  = -1
+	badRide = -2
+)
+
 func pairKey(a, b int32) uint64 { return uint64(uint32(a))<<32 | uint64(uint32(b)) }
 
 func build(p *Problem) *model {
@@ -235,6 +245,16 @@ func build(p *Problem) *model {
 		}
 		idx[f.ID] = int32(n)
 		m.fl = append(m.fl, fm)
+	}
+	for _, a := range p.Aircraft {
+		ride := int32(noRide)
+		if a.FerryRide != "" {
+			ride = badRide
+			if g, ok := idx[a.FerryRide]; ok {
+				ride = g
+			}
+		}
+		m.acRide = append(m.acRide, ride)
 	}
 	for _, name := range sortedKeys(p.Airports) {
 		airport(name)
@@ -338,6 +358,38 @@ func (m *model) blockOf(from, to int32) int32 {
 		m.blocks[k] = b
 	}
 	return b
+}
+
+// ferryOut is the first minute at which an aircraft can leave as a ferry
+// from where the simulation has it, before the airports are asked. An
+// aircraft that has flown a flight leaves after its turn and the notice.
+// An aircraft that has flown none is where the problem has it, and the
+// problem says when its pilots are with it: from Aircraft.FerryFrom, and
+// Problem.Sit minutes after the flight Aircraft.FerryRide lands in this
+// pass. ok is false when no pilots come to it there: the problem says so,
+// or the flight that they ride does not fly or is not flown yet.
+func (m *model) ferryOut(a int32, o *outcome) (out int32, ok bool) {
+	p := m.p
+	out = m.sArr[a]
+	notice := int32(p.Now + p.FerryNotice)
+	if m.sFlown[a] {
+		return max(out+int32(p.Turn), notice), true
+	}
+	from := p.Aircraft[a].FerryFrom
+	g := m.acRide[a]
+	if from < 0 || g == badRide {
+		return 0, false
+	}
+	if from > 0 {
+		notice = int32(max(from, p.Now))
+	}
+	if g != noRide {
+		if m.done[g] != m.pass || !o.fly[g] {
+			return 0, false
+		}
+		notice = max(notice, o.arr[g]+int32(p.Sit))
+	}
+	return max(out, notice), true
 }
 
 // allowed says an aircraft may fly a flight: its type is the type sold or
@@ -522,15 +574,12 @@ func (m *model) simulate(d *dec, o *outcome) {
 		ferried := false
 		if acAt != fm.from {
 			blk := m.blockOf(acAt, fm.from)
-			if !d.ferry[f] || blk <= 0 {
+			out, pilots := m.ferryOut(a, o)
+			if !d.ferry[f] || blk <= 0 || !pilots {
 				no(whyNoAircraft)
 				continue
 			}
-			out := m.sArr[a]
-			if m.sFlown[a] {
-				out += int32(p.Turn)
-			}
-			out = m.window(acAt, fm.from, blk, max(out, int32(p.Now+p.FerryNotice)))
+			out = m.window(acAt, fm.from, blk, out)
 			fe = ferryRec{ac: a, from: acAt, to: fm.from, dep: out, arr: out + blk, before: f}
 			ferried = true
 			acReady = fe.arr + fm.turn
@@ -619,12 +668,9 @@ func (m *model) simulate(d *dec, o *outcome) {
 		must := m.acMust[a]
 		if must >= 0 && m.sLoc[a] != must && d.home[a] {
 			if blk := m.blockOf(m.sLoc[a], must); blk > 0 {
-				out := m.sArr[a]
-				if m.sFlown[a] {
-					out += int32(p.Turn)
-				}
-				out = m.window(m.sLoc[a], must, blk, max(out, int32(p.Now+p.FerryNotice)))
-				if out+blk <= end && (p.Aircraft[a].Until == 0 || int(out+blk) <= p.Aircraft[a].Until) {
+				out, pilots := m.ferryOut(int32(a), o)
+				out = m.window(m.sLoc[a], must, blk, out)
+				if pilots && out+blk <= end && (p.Aircraft[a].Until == 0 || int(out+blk) <= p.Aircraft[a].Until) {
 					o.ferries = append(o.ferries, ferryRec{ac: int32(a), from: m.sLoc[a], to: must, dep: out, arr: out + blk, before: -1})
 					bill.Ferry += c.Ferry + c.FerryMinute*int64(blk)
 					cnt.Ferries++

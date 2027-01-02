@@ -5,6 +5,51 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
+## v0.1.148 — The recovery solver holds a ferry to the pilots of its aircraft
+- `pkg/recovery`: a ferry had pilots at each airport, 45 minutes or the
+  caller's `FerryNotice` after the present. The problem had no means to
+  say when pilots can be with an aircraft, or that none can come. A plan
+  could have a ferry from a station that has no crew base and no flight
+  that brings a crew. The caller's own plan of the day then refused the
+  ferry, and the day was not the day that the plan said.
+- `pkg/recovery`: an aircraft now says it, with 2 fields of data, so a
+  problem with them can be written to a file. `Aircraft.FerryFrom` is
+  the first minute at which the aircraft can leave `At` as a ferry,
+  because its pilots are with it then. 0 is `Now` and `FerryNotice`, as
+  before. A value under 0 says no pilots can come to the aircraft at
+  `At`: it flies no ferry from there, before a flight and at the end of
+  the day. A ferry does not leave before `Now`.
+- `pkg/recovery`: `Aircraft.FerryRide` is the ID of the flight of the
+  problem that brings the pilots to `At`. The ferry then leaves
+  `Problem.Sit` minutes after that flight lands in the plan, which is
+  the wait of a crew of `Crews` that rides a flight, and no earlier than
+  `FerryFrom` gives. It does not fly when the plan does not fly that
+  flight, or does not fly it before the flight that the ferry is for. A
+  minute alone cannot say that: a plan can cancel the ride, hold it, or
+  give it to the aircraft that waits for the pilots. A name that is no
+  flight of the problem says no pilots come.
+- `pkg/recovery`: the simulation holds the 2 places of a ferry to the
+  fields (`ferryOut` in `eval.go`), and the search offers no ferry that
+  the problem forbids (`grounded` in `search.go`).
+- `pkg/recovery`: the fields are of the aircraft where it stands. After
+  the aircraft has flown a flight of the problem, a ferry of it leaves
+  after the turn and the notice at each airport, as before. The solver
+  does not know the pilots of an aircraft after a flight: a crew of
+  `Crews` is of its flights and goes on with its duty on another
+  aircraft.
+- Tests (`pkg/recovery/ferryfrom_test.go`), with minutes and costs worked
+  by hand: an aircraft with no pilots and a flight at another airport
+  (the flight is cancelled, 10,100 where the plan with a ferry costs
+  4,100); pilots from a minute later than the notice (the ferry leaves at
+  560 and the flight at 640, 6,600); a minute before the present (the
+  ferry leaves at the present); the ferry at the end of the day (it
+  flies when it lands at the last minute of the day, and not 1 minute
+  later); 2 aircraft that change their flights with a ferry; pilots who
+  ride a flight that is on time, late, cancelled, later than the flight
+  of the ferry, or that flight itself; and the simulation alone with the
+  decision of a ferry made by hand. With the fields empty each figure of
+  each test of the package is as it was.
+
 ## v0.1.147 — A carrier divides its record when a partner says that it divided its booking
 - `pkg/gateway`: a partner that divides a booking sends a carrier with an
   EDIFACT link a divide advisory: a PAOREQ with an EQN and the locators

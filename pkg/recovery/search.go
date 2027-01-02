@@ -404,6 +404,24 @@ func (s *search) there(visits []visit, routes [][]int32, mine int32, f int32) []
 	return out
 }
 
+// grounded says the problem forbids a ferry of an aircraft before the
+// flight at a place of its route: no pilots can come to the aircraft where
+// it stands (Aircraft.FerryFrom, or a FerryRide that is no flight of the
+// problem), and it flies no flight before that place. The search offers
+// no ferry of such an aircraft. A ferry whose pilots ride a flight of the
+// problem is offered, and the simulation says whether the ride flies.
+func (s *search) grounded(a int32, place int) bool {
+	if s.m.p.Aircraft[a].FerryFrom >= 0 && s.m.acRide[a] != badRide {
+		return false
+	}
+	for _, g := range s.routeA[a][:place] {
+		if s.base.fly[g] {
+			return false
+		}
+	}
+	return true
+}
+
 // moves is the moves of an operations desk for 1 flight, each as a set
 // of edits.
 func (s *search) moves(f int32) [][]edit {
@@ -449,7 +467,7 @@ func (s *search) moves(f int32) [][]edit {
 				n++
 			}
 		}
-		if away && m.p.Block != nil && !d.ferry[f] {
+		if away && m.p.Block != nil && !d.ferry[f] && !s.grounded(a, i) {
 			add(edit{kind: eFerry, i: f, val: 1})
 		}
 		if stuck || late {
@@ -470,7 +488,7 @@ func (s *search) moves(f int32) [][]edit {
 				var block [2]int32
 				for x := range m.p.Aircraft {
 					rx := s.routeA[x]
-					if int32(x) == a || m.acAt[x] == fm.from || (len(rx) > 0 && m.fl[rx[0]].left) {
+					if int32(x) == a || m.acAt[x] == fm.from || (len(rx) > 0 && m.fl[rx[0]].left) || s.grounded(int32(x), 0) {
 						continue
 					}
 					blk := m.blockOf(m.acAt[x], fm.from)
@@ -507,7 +525,7 @@ func (s *search) moves(f int32) [][]edit {
 				if es, ok := s.give(eAC, route[i:], v.res, nil); ok {
 					if es, ok = s.give(eAC, other, a, es); ok {
 						add(es...)
-						if away && len(other) > 0 && m.p.Block != nil {
+						if away && len(other) > 0 && m.p.Block != nil && !s.grounded(a, i) {
 							add(append(append([]edit(nil), es...), edit{kind: eFerry, i: other[0], val: 1})...)
 						}
 					}
@@ -642,7 +660,7 @@ func (s *search) homes() [][]edit {
 		return nil
 	}
 	for a := range s.m.p.Aircraft {
-		if must := s.m.acMust[a]; must >= 0 && s.base.acEnd[a] != must && !s.d.home[a] {
+		if must := s.m.acMust[a]; must >= 0 && s.base.acEnd[a] != must && !s.d.home[a] && !s.grounded(int32(a), len(s.routeA[a])) {
 			out = append(out, []edit{{kind: eHome, i: int32(a), val: 1}})
 		}
 	}

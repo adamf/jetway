@@ -1018,8 +1018,15 @@ their costs, and it needs no solver of linear programs.
   is in the problem.
 - An aircraft and a crew fly their flights in the order of the flights'
   times. A flight that the plan holds flies at the place of its new time.
-- A ferry has pilots of its own, in its cost. A crew that rides a flight
-  takes no seat.
+- A ferry has pilots of its own, in its cost. An aircraft of the problem
+  says from which minute those pilots are with it where it stands, or
+  that none can come (`Aircraft.FerryFrom`), and the flight of the
+  problem that they ride to it (`Aircraft.FerryRide`). The plan has no
+  ferry of an aircraft to which no pilots come, and a ferry leaves no
+  earlier than its pilots are there: for pilots who ride, after that
+  flight lands in the plan. After an aircraft has flown a flight of the
+  problem, the solver has pilots for a ferry of it at each airport. A
+  crew that rides a flight takes no seat.
 - A rate of an airport gives its places in the order of the flights'
   times.
 - The times have no uncertainty. The day after is in the plan as the cost
