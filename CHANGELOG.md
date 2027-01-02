@@ -5,6 +5,41 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
+## v0.1.149 — The recovery solver says the minute of a hold, and takes an aircraft from an earlier flight that costs less to lose
+- `pkg/recovery`: a plan holds a flight to a minute, and the simulation
+  flies a held flight at the place of that minute among the flights: its
+  aircraft and its crew can fly other flights first. The plan did not say
+  the minute. A caller that carried the plan out had only the minutes of
+  the delay, worked the flight at the place of its scheduled time, and
+  had no aircraft for it. `FlightPlan.Held` is the minute. `Flight.Held`
+  gives a problem the hold that the day has already: the plan begins
+  with it, so the day with no move is the day that was carried out. A
+  flight that has left has no hold.
+- `pkg/recovery`: the search gave a flight in trouble an aircraft that is
+  at its airport when the flight leaves (`there`). An aircraft that left
+  the airport earlier on a flight of its own was not tried, so a flight
+  with many passengers did not get the aircraft of an earlier flight
+  with none. The search now also tries up to 2 such aircraft for a
+  flight (`leaving`, `maxLeaving`). An aircraft is tried only when the
+  flights that it gives up, which are its flights from that visit on
+  that fly, cost less to lose than the flight: the cost of the cancelled
+  flight and `Costs.NoSeat` for each passenger (`lose`). A flight that
+  has left is not given up, and the aircraft that `there` gave are not
+  given again.
+- Tests: `TestAFlightThatIsHeldFliesAtThePlaceOfItsHold` (a flight held
+  to 750 for its own aircraft, 25,500 where the day with no move costs
+  50,000, and the same day when the problem has the hold) and
+  `TestAnAircraftLeavesAFlightThatCostsLessToLose` (1,300,000 where the
+  search found 2,800,000; flights given up that cost more, and the plan
+  is the day with no move at 1,800,000; a flight that has left; 10
+  aircraft at 1 station). Each other figure of each test of the package
+  is as it was.
+- The time, by `RECOVERY_SIZES=1` on a machine under load, for 5,000
+  flights with the descent alone: 26,942 plans worked out in 31.7 s
+  before and 27,436 in 27.6 s after, which is 1.8 % more plans. The plan
+  of that day costs 23,890,220 before and 23,903,958 after. For 2,000
+  flights it costs 11,246,568 before and 11,163,780 after.
+
 ## v0.1.148 — The recovery solver holds a ferry to the pilots of its aircraft, and a partner whose link comes up again has its backlog at once
 - `pkg/recovery`: a ferry had pilots at each airport, 45 minutes or the
   caller's `FerryNotice` after the present. The problem had no means to

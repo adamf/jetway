@@ -1018,6 +1018,8 @@ their costs, and it needs no solver of linear programs.
   is in the problem.
 - An aircraft and a crew fly their flights in the order of the flights'
   times. A flight that the plan holds flies at the place of its new time.
+  The plan says that minute (`FlightPlan.Held`), and a problem can begin
+  with the hold that the day has already (`Flight.Held`).
 - A ferry has pilots of its own, in its cost. An aircraft of the problem
   says from which minute those pilots are with it where it stands, or
   that none can come (`Aircraft.FerryFrom`), and the flight of the
@@ -1082,19 +1084,19 @@ and gives no hour of it.
 `TestTheTimeByTheSizeOfTheCarrier` solves a day of a carrier with hubs:
 each aircraft flies 3 or 4 round trips, 1 hub is closed for 3 hours, 1
 aircraft in 20 comes late, and 1 passenger in 4 connects. The figures are
-of 26 December 2026 on a laptop with 4 threads for the process, while
+of 1 January 2027 on a laptop with 4 threads for the process, while
 other work had the machine at a load of 40 or more.
 
 | Flights | Aircraft | Crews | Parties | The day with no move | The descent alone | A limit of 10 s | A limit of 60 s | The bound |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 300 | 43 | 87 | 5,322 | 3,006,768 | 2,064,840 in 0.6 s | 2,013,722 | 2,013,722, and the search ends by itself in 16.7 s | 244,650 |
-| 2,000 | 285 | 571 | 35,580 | 17,656,130 | 11,246,568 in 13.2 s | 11,246,568 | 10,738,304 | 1,173,900 |
-| 5,000 | 722 | 1,450 | 89,060 | 39,156,436 | 23,890,220 in 26.9 s | 23,953,106 | 23,275,744 | 2,377,700 |
+| 300 | 43 | 87 | 5,322 | 3,006,768 | 2,064,840 in 0.7 s | 2,013,722 | 2,013,722, and the search ends by itself in 18.1 s | 244,650 |
+| 2,000 | 285 | 571 | 35,580 | 17,656,130 | 11,163,780 in 11.2 s | 11,158,726 | 10,632,362 | 1,173,900 |
+| 5,000 | 722 | 1,450 | 89,060 | 39,156,436 | 23,903,958 in 27.6 s | 24,036,598 | 23,391,236 | 2,377,700 |
 
 The costs are in the unit of the test's own day. With 5,000 flights a
 limit of 10 seconds stops the descent before its end, and the plan is
-0.3% above the plan of the whole descent. The 50 seconds more of a limit
-of 60 seconds lower the cost by 2.8%. The distance to the bound is large
+0.6% above the plan of the whole descent. The 50 seconds more of a limit
+of 60 seconds lower the cost by 2.7%. The distance to the bound is large
 on each day: the bound has no aircraft in it, and 1 aircraft in 20 comes
 late.
 

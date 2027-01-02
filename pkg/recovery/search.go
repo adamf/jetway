@@ -43,6 +43,10 @@ type step struct {
 // flight.
 const maxSwaps = 6
 
+// maxLeaving is the most aircraft that leave the station before a flight
+// and that the search tries for it beside the others: see leaving.
+const maxLeaving = 2
+
 // The longest that a flight waits for a crew that rides to it, and that a
 // flight with no aircraft waits for another aircraft, in minutes past the
 // first minute at which it can leave.
@@ -422,6 +426,81 @@ func (s *search) grounded(a int32, place int) bool {
 	return true
 }
 
+// lose is what a flight costs the carrier when it does not fly and its
+// passengers have no seat: its cancellation, and Costs.NoSeat for each
+// passenger of its parties. It is the measure by which the search says
+// that 1 flight is worth more than others, before it flies the day.
+func (s *search) lose(f int32) int64 {
+	m := s.m
+	var pax int64
+	for _, pi := range m.on[f] {
+		pax += int64(m.parties[pi].n)
+	}
+	return m.fl[f].canc + pax*m.c.NoSeat
+}
+
+// leaving is the aircraft that a flight could have in place of its own,
+// though each leaves the flight's airport before the flight: its next
+// flight from there has not left, and leaves before the flight's time.
+// there does not give such an aircraft, so a flight with many
+// passengers did not get the aircraft of an earlier flight with few. An
+// aircraft is given here only when the flights that it gives up, which
+// are its flights from that visit on that fly, cost less to lose than the
+// flight (lose). The aircraft that there gave are in have and are not
+// given again. The aircraft that gives up least is first, and no more
+// than maxLeaving are given.
+func (s *search) leaving(f, mine int32, have []visit) []visit {
+	m, b := s.m, s.base
+	fm := &m.fl[f]
+	type cand struct {
+		v    visit
+		lost int64
+	}
+	seen := map[int32]bool{mine: true}
+	for _, v := range have {
+		seen[v.res] = true
+	}
+	worth := s.lose(f)
+	var list []cand
+	for _, v := range s.visA[fm.from] {
+		r := s.routeA[v.res]
+		if seen[v.res] || int(v.pos) >= len(r) {
+			continue
+		}
+		if g := r[v.pos]; m.fl[g].left || b.dep[g] >= fm.dep {
+			continue
+		}
+		var lost int64
+		for _, g := range r[v.pos:] {
+			if b.fly[g] {
+				lost += s.lose(g)
+			}
+		}
+		if lost < worth {
+			list = append(list, cand{v, lost})
+		}
+	}
+	// The visit of each aircraft that gives up least: its last one before
+	// the flight.
+	sort.SliceStable(list, func(i, j int) bool {
+		if list[i].lost != list[j].lost {
+			return list[i].lost < list[j].lost
+		}
+		return list[i].v.res < list[j].v.res
+	})
+	var out []visit
+	for _, c := range list {
+		if len(out) == maxLeaving {
+			break
+		}
+		if !seen[c.v.res] {
+			seen[c.v.res] = true
+			out = append(out, c.v)
+		}
+	}
+	return out
+}
+
 // moves is the moves of an operations desk for 1 flight, each as a set
 // of edits.
 func (s *search) moves(f int32) [][]edit {
@@ -520,7 +599,8 @@ func (s *search) moves(f int32) [][]edit {
 					}
 				}
 			}
-			for _, v := range s.there(s.visA[fm.from], s.routeA, a, f) {
+			vs := s.there(s.visA[fm.from], s.routeA, a, f)
+			for _, v := range append(vs, s.leaving(f, a, vs)...) {
 				other := s.routeA[v.res][v.pos:]
 				if es, ok := s.give(eAC, route[i:], v.res, nil); ok {
 					if es, ok = s.give(eAC, other, a, es); ok {
@@ -938,7 +1018,7 @@ func (s *search) plan() *Plan {
 		f := int32(fi)
 		fm := &m.fl[f]
 		id := p.Flights[fm.in].ID
-		fp := FlightPlan{ID: id, Cancelled: !b.fly[f], Dep: int(b.dep[f]), Arr: int(b.arr[f]), Aircraft: tail(d.ac[f]), Crew: crew(d.cr[f]), Why: whyWords[b.why[f]]}
+		fp := FlightPlan{ID: id, Cancelled: !b.fly[f], Dep: int(b.dep[f]), Arr: int(b.arr[f]), Aircraft: tail(d.ac[f]), Crew: crew(d.cr[f]), Held: int(d.hold[f]), Why: whyWords[b.why[f]]}
 		if b.fly[f] {
 			fp.Delay = int(b.dep[f] - fm.dep)
 		}

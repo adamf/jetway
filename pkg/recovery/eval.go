@@ -32,6 +32,8 @@ type flightM struct {
 	typ            string
 	delayMin, canc int64
 	in             int32
+	// held is the minute to which the day holds the flight already, or 0.
+	held int32
 }
 
 type partyM struct {
@@ -224,6 +226,7 @@ func build(p *Problem) *model {
 		fm.first = max(fm.dep, int32(f.Earliest))
 		if !f.Left {
 			fm.first = max(fm.first, int32(p.Now))
+			fm.held = int32(f.Held)
 		}
 		if fm.turn == 0 {
 			fm.turn = int32(p.Turn)
@@ -341,7 +344,7 @@ func (m *model) start() *dec {
 	nf := len(m.fl)
 	d := &dec{ac: make([]int32, nf), cr: make([]int32, nf), ride: make([]int32, nf), hold: make([]int32, nf), cancel: make([]bool, nf), ferry: make([]bool, nf), home: make([]bool, len(m.p.Aircraft))}
 	for f := range m.fl {
-		d.ac[f], d.cr[f], d.ride[f] = m.fl[f].ac0, m.fl[f].cr0, -1
+		d.ac[f], d.cr[f], d.ride[f], d.hold[f] = m.fl[f].ac0, m.fl[f].cr0, -1, m.fl[f].held
 	}
 	return d
 }

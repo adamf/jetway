@@ -130,6 +130,12 @@ type Flight struct {
 	// that is later than Dep: a slot of flow management, or a delay that
 	// the day has for it already.
 	Earliest int
+	// Held is the minute to which the day holds the flight already, when
+	// that is later than Dep: a hold of a plan that was carried out. The
+	// plan begins with that hold. It flies the flight at the place of that
+	// minute among the others, and it can take the hold back. 0 is no
+	// hold. A flight that has left has none.
+	Held int
 	// Aircraft and Crew are the tail and the crew that the day has for the
 	// flight. Type is the type of aircraft that the flight was sold on,
 	// and "" is the type of Aircraft.
@@ -498,6 +504,13 @@ type FlightPlan struct {
 	// the scheduled departure.
 	Dep, Arr, Delay int
 	Aircraft, Crew  string
+	// Held is the minute before which the plan does not let the flight
+	// leave, and 0 when the plan does not hold it. The simulation flies a
+	// flight that is held past its scheduled time at the place of that
+	// minute among the flights, and not at the place of its scheduled
+	// time: its aircraft and its crew can fly other flights before it. A
+	// caller that carries the plan out works the flight at that place too.
+	Held int
 	// Why says why a flight does not fly.
 	Why string
 }
