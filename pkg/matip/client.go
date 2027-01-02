@@ -7,6 +7,8 @@ import (
 	"net"
 	"sync"
 	"time"
+
+	"github.com/adamf/jetway/pkg/transport"
 )
 
 // Client keeps a MATIP session up to a listener, redialing with backoff, the
@@ -23,43 +25,61 @@ type Client struct {
 	// OnUp is called each time a session is established.
 	OnUp func()
 
+	// now is the clock, and after the wait before a dial. A test sets
+	// them. With none set they are time.Now and time.After.
+	now   func() time.Time
+	after func(time.Duration) <-chan time.Time
+
 	mu   sync.Mutex
 	sess *Session
 }
 
 // Run dials and keeps the session up until ctx is cancelled. Reconnection
-// backs off to a ceiling rather than retrying immediately.
+// backs off to a ceiling rather than retrying immediately. The wait before
+// a dial has the rule of the client of a link (transport.Redial): a
+// session that was up for as long as the wait before its dial starts the
+// wait again from its first step.
 func (c *Client) Run(ctx context.Context) error {
-	backoff := 200 * time.Millisecond
-	const maxBackoff = 15 * time.Second
+	redial := transport.Redial{First: transport.RedialFirst, Max: transport.RedialMax}
 	for {
 		if ctx.Err() != nil {
 			return nil
 		}
-		err := c.session(ctx)
+		up, err := c.session(ctx)
 		if ctx.Err() != nil {
 			return nil
 		}
+		wait := redial.Wait(up)
 		if err != nil {
-			c.log().Warn("matip session ended", "addr", c.Addr, "err", err, "retry_in", backoff)
+			c.log().Warn("matip session ended", "addr", c.Addr, "err", err, "retry_in", wait)
+		}
+		after := time.After
+		if c.after != nil {
+			after = c.after
 		}
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-time.After(backoff):
-		}
-		backoff *= 2
-		if backoff > maxBackoff {
-			backoff = maxBackoff
+		case <-after(wait):
 		}
 	}
 }
 
-func (c *Client) session(ctx context.Context) error {
+// clock is the time of the client.
+func (c *Client) clock() time.Time {
+	if c.now != nil {
+		return c.now()
+	}
+	return time.Now()
+}
+
+// session dials, and reads the session until it ends. It gives back the
+// time for which the session was up: 0 when the dial or the open failed.
+func (c *Client) session(ctx context.Context) (time.Duration, error) {
 	d := net.Dialer{Timeout: 5 * time.Second}
 	conn, err := d.DialContext(ctx, "tcp", c.Addr)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	// Receive only notices cancellation when a packet arrives, and an idle
 	// session sees none. Closing the conn is what actually takes it down.
@@ -69,16 +89,20 @@ func (c *Client) session(ctx context.Context) error {
 	sess, err := Dial(conn, c.Config)
 	if err != nil {
 		conn.Close()
-		return err
+		return 0, err
 	}
 	c.mu.Lock()
 	c.sess = sess
 	c.mu.Unlock()
 	c.log().Info("matip session up", "addr", c.Addr)
+	upAt := c.clock()
 	if c.OnUp != nil {
 		c.OnUp()
 	}
 
+	// The handler runs on the goroutine that reads the session. What it
+	// sends must not wait for a writer.
+	reading := transport.WithNoWait(ctx)
 	var rerr error
 	for {
 		raw, err := sess.Receive()
@@ -87,7 +111,7 @@ func (c *Client) session(ctx context.Context) error {
 			break
 		}
 		if c.OnMessage != nil {
-			if herr := c.OnMessage(ctx, raw); herr != nil {
+			if herr := c.OnMessage(reading, raw); herr != nil {
 				c.log().Error("matip handler failed", "err", herr)
 			}
 		}
@@ -98,11 +122,12 @@ func (c *Client) session(ctx context.Context) error {
 		c.sess = nil
 	}
 	c.mu.Unlock()
+	up := c.clock().Sub(upAt)
 	sess.Close(CloseNormal) //nolint:errcheck
 	if ctx.Err() != nil {
-		return nil
+		return up, nil
 	}
-	return rerr
+	return up, rerr
 }
 
 // Send transmits one Type B message on the current session.
@@ -113,7 +138,7 @@ func (c *Client) Send(ctx context.Context, peer string, raw []byte) error {
 	if s == nil {
 		return fmt.Errorf("matip: session to %s is not up", c.Addr)
 	}
-	return s.Send(raw)
+	return s.SendFrom(ctx, raw)
 }
 
 func (c *Client) log() *slog.Logger {

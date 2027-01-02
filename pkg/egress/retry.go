@@ -656,6 +656,10 @@ func (r *Router) Run(ctx context.Context) {
 // drain is 1 pass: each peer whose link is due has messages sent from the
 // front of its backlog.
 func (r *Router) drain(ctx context.Context) {
+	// 1 goroutine serves the backlogs of all peers. A send of a pass must
+	// not wait for the writer of 1 link: the link refuses the message, and
+	// the pass goes on with the next peer.
+	ctx = transport.WithNoWait(ctx)
 	now := r.now()
 	r.qmu.Lock()
 	var due []string

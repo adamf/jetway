@@ -18,9 +18,15 @@ import (
 // on the other side never drained it. Now the server keeps reading
 // everything the client sends, and its sends fail fast with ErrCongested
 // instead of stalling.
+//
+// From v0.1.150 the handler's sends have the mark of a reader
+// (WithNoWait), and none waits. Before, the reader waited 1 time for the
+// whole send timeout. The timeout of this test was 200 milliseconds to
+// allow that wait. It is now 1 minute, and 1 wait of the reader fails the
+// test.
 func TestReaderNeverWaitsOnAPeerThatStoppedReading(t *testing.T) {
 	oldDepth, oldTimeout := OutboxDepth, SendTimeout
-	OutboxDepth, SendTimeout = 8, 200*time.Millisecond
+	OutboxDepth, SendTimeout = 8, time.Minute
 	defer func() { OutboxDepth, SendTimeout = oldDepth, oldTimeout }()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -66,10 +72,9 @@ func TestReaderNeverWaitsOnAPeerThatStoppedReading(t *testing.T) {
 			t.Fatalf("client send %d: %v", i, err)
 		}
 	}
-	// The read loop waits once, for SendTimeout, before the outbox declares
-	// the peer congested and sends fail fast; the deadline allows that wait
-	// and a slow runner besides.
-	deadline := time.Now().Add(SendTimeout + 15*time.Second)
+	// The read loop does not wait. The deadline allows a slow runner, and
+	// is less than the send timeout.
+	deadline := time.Now().Add(15 * time.Second)
 	for received.Load() < n && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
 	}

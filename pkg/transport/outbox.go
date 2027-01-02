@@ -1,6 +1,7 @@
 package transport
 
 import (
+	"context"
 	"errors"
 
 	"github.com/adamf/jetway/pkg/metrics"
@@ -183,14 +184,58 @@ func (o *Outbox) fail(err error) {
 	})
 }
 
+// noWait is the key of the mark of a context whose sends do not wait.
+type noWait struct{}
+
+// WithNoWait gives back a context with the mark of a goroutine that must
+// not wait for the writer of a link. A send that has the mark (SendFrom)
+// is queued if the queue of the link has room, and is refused at once
+// with ErrCongested if it has none.
+//
+// The rule. A goroutine that reads a link never waits for a writer of any
+// link. Each read loop of a link gives its handler a context with the
+// mark: Link, the TCP and the MATIP listener of pkg/ingress, and the MATIP
+// client. The loop of the router of pkg/egress has the mark too, because
+// 1 goroutine serves the backlogs of all peers. What a link refuses goes
+// to the backlog of the router, which sends it when the link has room.
+//
+// What it was before. Until v0.1.150 a handler that answered on a link
+// with a full queue waited for room, as much as SendTimeout. For that
+// time its link was not read. 2 ends of a link that both answered, each
+// with a full queue, waited for each other for the whole timeout. When
+// room came before the timeout, the reader read at the pace at which the
+// other end read, with no bound: a switch that paces its readers then
+// did not write 1 frame to such a peer in 30 seconds, and closed the link.
+func WithNoWait(ctx context.Context) context.Context {
+	return context.WithValue(ctx, noWait{}, true)
+}
+
+// IsNoWait reports whether a context has the mark of WithNoWait.
+func IsNoWait(ctx context.Context) bool {
+	marked, _ := ctx.Value(noWait{}).(bool)
+	return marked
+}
+
 // Send queues one frame, waiting up to SendTimeout for room.
-func (o *Outbox) Send(raw []byte) error {
+func (o *Outbox) Send(raw []byte) error { return o.send(raw, false) }
+
+// SendFrom is Send for a caller that has a context. A caller whose
+// context has the mark of WithNoWait does not wait for room: a full queue
+// refuses the frame at once with ErrCongested, and the outbox is not
+// marked as congested. A caller with no mark waits as in Send. That wait
+// is the back-pressure of a program that makes traffic, and of the drain
+// of a spool.
+func (o *Outbox) SendFrom(ctx context.Context, raw []byte) error {
+	return o.send(raw, IsNoWait(ctx))
+}
+
+func (o *Outbox) send(raw []byte, now bool) error {
 	select {
 	case <-o.stop:
 		return o.closedErr()
 	default:
 	}
-	if o.congested.Load() || o.NoWait {
+	if now || o.congested.Load() || o.NoWait {
 		select {
 		case o.q <- raw:
 			return nil

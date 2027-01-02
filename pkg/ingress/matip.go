@@ -13,6 +13,7 @@ import (
 	"github.com/adamf/jetway/pkg/config"
 	"github.com/adamf/jetway/pkg/matip"
 	"github.com/adamf/jetway/pkg/metrics"
+	"github.com/adamf/jetway/pkg/transport"
 )
 
 // MATIP accepts Type B traffic over MATIP sessions, per RFC 2351.
@@ -223,7 +224,7 @@ func (m *MATIP) serve(ctx context.Context, conn net.Conn, h Handler) {
 			return
 		}
 		m.inflight.Add(1)
-		_, herr := h(ctx, Message{Peer: peer, Transport: m.name, Remote: remote, Raw: payload})
+		_, herr := h(transport.WithNoWait(ctx), Message{Peer: peer, Transport: m.name, Remote: remote, Raw: payload})
 		m.inflight.Done()
 		if herr != nil {
 			// Closing the session is the honest signal: the partner retransmits
@@ -253,7 +254,7 @@ func (m *MATIP) Send(ctx context.Context, peer string, raw []byte) error {
 	if s == nil {
 		return fmt.Errorf("ingress %s: no open matip session with %q", m.name, peer)
 	}
-	return s.Send(raw)
+	return s.SendFrom(ctx, raw)
 }
 
 // Peers lists peers with an open session.

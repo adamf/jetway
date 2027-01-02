@@ -178,7 +178,7 @@ func newSession(conn net.Conn, f framer, log *slog.Logger, peer string, noWait b
 	return s
 }
 
-func (s *session) send(raw []byte) error { return s.out.Send(raw) }
+func (s *session) send(ctx context.Context, raw []byte) error { return s.out.SendFrom(ctx, raw) }
 
 func (s *session) close() {
 	s.out.Close()
@@ -413,7 +413,9 @@ func (t *TCP) serve(ctx context.Context, conn net.Conn, h Handler, seq uint64) {
 			sess.limit.wait(ctx)
 			t.shared.wait(ctx)
 			t.inflight.Add(1)
-			_, herr := h(ctx, Message{Peer: peer, Transport: t.name, Remote: remote, Raw: raw})
+			// The handler runs on the goroutine that reads the link. What
+			// it sends must not wait for a writer (transport.WithNoWait).
+			_, herr := h(transport.WithNoWait(ctx), Message{Peer: peer, Transport: t.name, Remote: remote, Raw: raw})
 			t.inflight.Done()
 			if herr != nil {
 				// The message was not made durable. Closing the link is the only
@@ -517,7 +519,7 @@ func (t *TCP) Send(ctx context.Context, peer string, raw []byte) error {
 	if s == nil {
 		return fmt.Errorf("ingress %s: %w %q", t.name, ErrNoSession, peer)
 	}
-	return s.send(raw)
+	return s.send(ctx, raw)
 }
 
 // Peers lists the peers with an open link.

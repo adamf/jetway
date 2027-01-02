@@ -5,6 +5,94 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
+## v0.1.150 — A goroutine that reads a link never waits for a writer, and the wait before a dial starts again after a link that was up
+- `pkg/transport`: a link reads 1 frame and calls its handler before it
+  reads the next. A handler that answered on a link with a full outbox
+  waited for room, as much as 5 seconds (`SendTimeout`), and the link was
+  not read in that time. 2 ends that both answered, each with a full
+  outbox, waited for each other for the whole timeout. When room came
+  before the timeout, no send was refused and the reader read at the
+  pace at which the other end read, with no bound. A switch that paces
+  its readers could then not write 1 frame to such a peer in 30 seconds,
+  and closed the link.
+- `pkg/transport`: the rule now. A goroutine that reads a link never
+  waits for a writer of any link. The read loop of a link gives its
+  handler a context with a mark (`WithNoWait`, `IsNoWait`). A send with
+  that context (`Outbox.SendFrom`, `Link.SendFrom`, and `Send` of
+  `Client` and `Server`, which dropped the context before) is queued if
+  the outbox has room and is refused at once with `ErrCongested` if it
+  has none. The outbox is not marked as congested for it. A send with no
+  mark waits as before: that wait is the back-pressure of a program that
+  makes traffic and of the drain of a spool.
+- `pkg/ingress`, `pkg/matip`: the TCP listener, the MATIP listener and
+  the MATIP client give their handlers the mark, and their sends pass
+  the context down (`matip.Session.SendFrom`).
+- `pkg/egress`: a pass of the router has the mark too, because 1
+  goroutine serves the backlogs of all peers. A link that is full
+  refuses the message of the pass at once, and the pass goes on with the
+  next peer. What a link refuses is in the backlog of its peer, in its
+  band and in the order in which it came, and a message that comes later
+  goes behind it.
+- What it costs. A node with the spool off answers in its reader. A
+  burst of answers that is larger than the outbox of the link and
+  `max_queue` together has the rest refused (`ErrQueueFull`,
+  `jetway_egress_refused_total`), and a full backlog keeps its most
+  urgent messages. Before, the reader waited and the partner was slowed.
+  A node with the spool on does not answer in its reader, and nothing
+  changes for it. `docs/production-gcp.md` has the paragraph.
+- A gateway whose sender is a link client with no router has no backlog.
+  It loses an answer that the link refuses: the answer is undeliverable
+  in its log, and nothing sends it again. The cure is an `egress.Router`
+  as the sender of the gateway, with the client as the sender of the
+  router's peer. The demo carrier (`pkg/demo`) and `cmd/carriersim` were
+  such gateways, and now have the router.
+  `TestAnAnswerMadeWhileTheOutboxIsFullIsSentWhenTheLinkHasRoom` and
+  `TestADemoCarrierHasItsBacklogWhenItsLinkIsUp` (`pkg/demo`) hold it
+  for the demo carrier. `demo.LinkRetry` is the retry policy of its
+  link.
+- The counters. A send that an outbox refuses is in
+  `jetway_outbox_congested_total` and in `jetway_egress_attempts_total`
+  with `result="error"`. A send is in `result="ok"` only when the link
+  took the message. A message that a full backlog does not take is in
+  `jetway_egress_refused_total`, and one that gives its place to a more
+  urgent one is in `jetway_egress_abandoned_total`.
+- `pkg/transport`, `pkg/matip`: the wait before a dial (`Redial`) is 200
+  milliseconds, then 2 times as long each time, and 15 seconds at the
+  most. It doubled after each session and never started again: a client
+  whose link had dropped 7 times waited 15 seconds before each dial
+  after that. A link that was up for as long as the wait before its dial
+  now starts the wait again from 200 milliseconds. A listener that
+  accepts a link and closes it at once keeps the doubled wait. `Client`
+  of both packages measures the link on a clock that a test can hold.
+- Tests of `pkg/transport`:
+  `TestTwoEndsThatAnswerWithFullOutboxesDoNotWaitForEachOther` (2 ends
+  of 1 link, both outboxes full with 8 frames, each answer comes back at
+  once), `TestAReaderThatAnswersIsNotPacedByItsOwnWriter` (10 frames
+  against an end that reads 1 frame each second),
+  `TestTheReaderOfADiallingEndNeverWaitsOnAPeerThatStoppedReading` (200
+  frames read while no answer is read),
+  `TestASendWithNoMarkWaitsAndASendOfAReaderDoesNot`,
+  `TestTheWaitBeforeADialDoublesToItsMost`,
+  `TestALinkThatWasUpAsLongAsTheWaitBeforeItStartsTheWaitAgain` and
+  `TestAClientWaitsByHowLongItsLinkWasUp` (waits of 200, 400, 200 and
+  400 milliseconds). `TestReaderNeverWaitsOnAPeerThatStoppedReading` has
+  a send timeout of 1 minute in place of 200 milliseconds: the reader no
+  longer waits 1 time.
+- Tests of the other packages:
+  `TestTheReaderOfATCPListenerNeverWaitsForItsWriter` and
+  `TestTheReaderOfAMATIPListenerNeverWaitsForItsWriter` (`pkg/ingress`),
+  `TestTheReaderOfAMATIPClientNeverWaitsForItsWriter` and
+  `TestAMATIPClientWaitsByHowLongItsSessionWasUp` (`pkg/matip`),
+  `TestAReaderThatAnswersABurstHasTheRestRefusedByBand` (`pkg/egress`:
+  of 20 messages 5 are sent, 6 wait, 6 are refused and 3 are given up
+  for a more urgent one, and the wire has the 11 in order),
+  `TestAMessageOfAReaderThatIsRefusedKeepsItsPlace` and
+  `TestWhatANodeSendsFromItsReaderHasTheMarkOfAReader` (`pkg/node`). A
+  test of a reader has a send timeout of 1 minute: 1 wait fails it.
+- Not done: the frames that wait in the outbox of a link when the link
+  closes are not written, and the log has them as sent. That needs the
+  acknowledgement above the link that the roadmap names (BATAP).
+
 ## v0.1.149 — The recovery solver says the minute of a hold, and takes an aircraft from an earlier flight that costs less to lose
 - `pkg/recovery`: a plan holds a flight to a minute, and the simulation
   flies a held flight at the place of that minute among the flights: its

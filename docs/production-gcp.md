@@ -49,8 +49,9 @@ the book is zero. A committed sell is never lost. The recovery time objective
 The RTO for a region loss is under 15 minutes with the same RPO.
 
 Links re-establish within 30 seconds after any failover. The transport
-client's backoff caps at 15 seconds. The objective therefore holds if the
-address is stable.
+client's backoff caps at 15 seconds. A link that was up for as long as the
+wait before its dial starts the backoff again at 200 milliseconds. The
+objective therefore holds if the address is stable.
 
 ## 2. Topology
 
@@ -215,6 +216,22 @@ which the ledger records as undeliverable and the redelivery loop retries.
 The outbox fills and sends to that peer fail fast. Other links are
 unaffected. Alert on `jetway_outbox_congested{peer}`. Treat it as a partner
 problem until evidence shows otherwise.
+
+**Where a node answers.** A node with the spool on acknowledges a message
+when the spool has it, and the drain of the spool sends the answers. The
+drain waits for room in an outbox, as much as 5 seconds. That wait slows the
+node's own work and not the reading of a link. A node with the spool off
+answers on the goroutine that reads the link, and that goroutine never waits
+for a writer. An answer that has no room in the outbox of its link is
+refused at once and goes to the backlog of its peer. A burst of answers that
+is larger than the outbox and `max_queue` together has the rest refused, and
+a backlog that is full keeps its most urgent messages. Watch
+`jetway_outbox_congested_total`, `jetway_egress_retry_queue` and
+`jetway_egress_refused_total` on such a node. Before v0.1.150 such a node
+did not read the link while an answer waited, and the partner was slowed.
+A gateway whose sender is a link client with no router has no backlog, and
+it loses an answer that the link refuses. Give such a gateway an
+`egress.Router` as its sender.
 
 **Deploys.** Deploy in a rolling manner, one instance at a time, with
 `maxUnavailable=0` and `maxSurge=1`, and a **connection drain**. The drain

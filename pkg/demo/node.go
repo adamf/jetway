@@ -8,6 +8,8 @@ import (
 
 	"github.com/adamf/jetway/pkg/avail"
 	"github.com/adamf/jetway/pkg/avs"
+	"github.com/adamf/jetway/pkg/config"
+	"github.com/adamf/jetway/pkg/egress"
 	"github.com/adamf/jetway/pkg/typeb"
 
 	"github.com/adamf/jetway/pkg/gateway"
@@ -22,6 +24,8 @@ type Node struct {
 	Store     store.Store
 	Inventory *gateway.Inventory
 	client    *transport.Client
+	// router has the backlog of the link to the distribution system.
+	router *egress.Router
 }
 
 // StartCarrier brings up a carrier that connects to the gateway's link server
@@ -52,7 +56,20 @@ func StartCarrier(ctx context.Context, c Carrier, addr string, bus *gateway.Bus,
 		// the way a real circuit does, so there is nothing to announce.
 		SkipHello: true,
 	}
-	gw.Sender = client
+	// The router is the gateway's sender, and the client of the link is the
+	// sender of the router's 1 peer. An answer that the link refuses,
+	// because its outbox is full or the link is down, waits in the backlog
+	// of the router and goes out when the link has room. A gateway whose
+	// sender is the client itself has no backlog: such an answer is
+	// undeliverable in its log, and nothing sends it again. Until
+	// v0.1.150 this carrier was such a gateway.
+	router := egress.NewRouter(st, log.With("node", c.Designator))
+	router.Register("gds", egress.SenderFunc{
+		Fn:   func(ctx context.Context, raw []byte) error { return client.Send(ctx, "gds", raw) },
+		Desc: "link to " + addr,
+		Link: "gds",
+	}, LinkRetry, c.Format)
+	gw.Sender = router
 
 	// From the carrier's side the peer is the distribution system. Its
 	// designator is learned from the first message; the link name is fixed by
@@ -66,13 +83,17 @@ func StartCarrier(ctx context.Context, c Carrier, addr string, bus *gateway.Bus,
 		return err
 	}
 	client.OnUp = func() {
+		// What waits for the link goes out at once.
+		router.LinkUp("gds")
 		bus.Publish(gateway.EvLink, map[string]any{
 			"node": c.Designator, "peer": "gds", "state": "up",
 			"format": string(c.Format), "name": c.Name,
 		})
 	}
 
-	n := &Node{Carrier: c, Gateway: gw, Store: st, Inventory: inv, client: client}
+	n := &Node{Carrier: c, Gateway: gw, Store: st, Inventory: inv, client: client, router: router}
+	// The loop of the router ends with the context, as the link does.
+	go router.Run(ctx)
 	go func() {
 		if err := client.Run(ctx); err != nil {
 			log.Error("carrier link ended", "carrier", c.Designator, "err", err)
@@ -81,6 +102,11 @@ func StartCarrier(ctx context.Context, c Carrier, addr string, bus *gateway.Bus,
 	go n.broadcastAvailability(ctx, log)
 	return n, nil
 }
+
+// LinkRetry is the retry policy of the link of a simulated carrier to the
+// distribution system. The zero value has the defaults of the router: a
+// first backoff of 2 seconds, and 10,000 messages in the backlog.
+var LinkRetry config.Retry
 
 // AVSInterval is how often a simulated carrier rebroadcasts availability.
 //

@@ -21,6 +21,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/adamf/jetway/pkg/config"
+	"github.com/adamf/jetway/pkg/egress"
 	"github.com/adamf/jetway/pkg/gateway"
 	"github.com/adamf/jetway/pkg/store"
 	"github.com/adamf/jetway/pkg/transport"
@@ -99,7 +101,20 @@ func run() error {
 		Framer: transport.DefaultFramer(),
 		Log:    log,
 	}
-	gw.Sender = client
+	// The router is the gateway's sender, and the client of the link is the
+	// sender of the router's 1 peer. An answer that the link refuses waits
+	// in the backlog of the router and goes out when the link has room. A
+	// gateway whose sender is the client itself has no backlog, and loses
+	// such an answer.
+	router := egress.NewRouter(st, log)
+	router.Register("gds", egress.SenderFunc{
+		Fn:   func(ctx context.Context, raw []byte) error { return client.Send(ctx, "gds", raw) },
+		Desc: "link to " + *linkAddr,
+		Link: "gds",
+	}, config.Retry{}, wire)
+	gw.Sender = router
+	client.OnUp = func() { router.LinkUp("gds") }
+	go router.Run(ctx)
 	gw.AddPeer(&gateway.Peer{Name: "gds", Format: wire})
 	client.OnMessage = func(ctx context.Context, peer string, raw []byte) error {
 		res, err := gw.Ingest(ctx, "gds", raw)

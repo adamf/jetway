@@ -93,14 +93,18 @@ func newLinkDepth(peer, format string, conn net.Conn, r *bufio.Reader, framer Fr
 // Send queues one message for the link's writer. It is safe for concurrent
 // use; it returns ErrCongested when the queue has been full for
 // SendTimeout, and an error naming the link once it is closed.
-func (l *Link) Send(raw []byte) error {
+func (l *Link) Send(raw []byte) error { return l.SendFrom(context.Background(), raw) }
+
+// SendFrom is Send for a caller that has a context. A caller that reads
+// a link (WithNoWait) does not wait for room in the queue.
+func (l *Link) SendFrom(ctx context.Context, raw []byte) error {
 	l.mu.Lock()
 	closed := l.closed
 	l.mu.Unlock()
 	if closed {
 		return fmt.Errorf("transport: link to %s is closed", l.Peer)
 	}
-	return l.out.Send(raw)
+	return l.out.SendFrom(ctx, raw)
 }
 
 // Queued reports how many frames wait to be written on this link.
@@ -124,6 +128,9 @@ func (l *Link) serve(ctx context.Context, h Handler) {
 	if r == nil {
 		r = bufio.NewReaderSize(l.conn, 64<<10)
 	}
+	// The handler runs on the goroutine that reads the link. What it
+	// sends must not wait for a writer.
+	reading := WithNoWait(ctx)
 	for {
 		if ctx.Err() != nil {
 			return
@@ -135,7 +142,7 @@ func (l *Link) serve(ctx context.Context, h Handler) {
 		}
 		raw, err := l.framer.ReadFrame(r)
 		if len(raw) > 0 {
-			if herr := h(ctx, l.Peer, raw); herr != nil {
+			if herr := h(reading, l.Peer, raw); herr != nil {
 				l.log.Error("handler failed", "peer", l.Peer, "err", herr)
 			}
 		}
@@ -297,7 +304,7 @@ func (s *Server) Send(ctx context.Context, peer string, raw []byte) error {
 	if l == nil {
 		return fmt.Errorf("transport: no link to %q", peer)
 	}
-	return l.Send(raw)
+	return l.SendFrom(ctx, raw)
 }
 
 // Peers lists the currently connected peers.
@@ -346,46 +353,99 @@ type Client struct {
 	NoWait      bool
 	OutboxDepth int
 
+	// now is the clock, and after the wait before a dial. A test sets
+	// them. With none set they are time.Now and time.After.
+	now   func() time.Time
+	after func(time.Duration) <-chan time.Time
+
 	mu   sync.Mutex
 	link *Link
+}
+
+// Redial is the wait before each dial of a link that a client keeps up.
+// The first wait is First. Each wait after it is 2 times the wait before
+// it, and Max at the most. A link that was up for as long as the wait
+// that came before its dial starts the wait again from First. A listener
+// that accepts a link and closes it at once therefore keeps the doubled
+// wait: a client does not dial it again and again with no pause.
+//
+// What it was before. Until v0.1.150 the wait doubled after each session
+// and never started again. A client whose link had dropped 7 times in
+// the life of its process waited 15 seconds before each dial after that,
+// though each of its links had been up for hours.
+type Redial struct {
+	First, Max time.Duration
+
+	// next is the wait before the next dial, and before the wait that
+	// came before the last dial.
+	next, before time.Duration
+}
+
+// The waits of a client of a link, and of a client of a MATIP session.
+const (
+	RedialFirst = 200 * time.Millisecond
+	RedialMax   = 15 * time.Second
+)
+
+// Wait is the wait before the next dial. up is the time for which the
+// link of the last dial was up, and 0 for a dial that failed.
+func (r *Redial) Wait(up time.Duration) time.Duration {
+	if up >= r.before {
+		r.next = r.First
+	}
+	wait := r.next
+	r.before = wait
+	r.next = min(2*wait, r.Max)
+	return wait
 }
 
 // Run dials and keeps the link up until ctx is cancelled.
 //
 // Reconnection backs off to a ceiling rather than retrying immediately.
 // A carrier restarting its front end should see a link come back promptly, not
-// a connection storm from every gateway that was attached to it.
+// a connection storm from every gateway that was attached to it. Redial has
+// the rule of the wait.
 func (c *Client) Run(ctx context.Context) error {
-	backoff := 200 * time.Millisecond
-	const maxBackoff = 15 * time.Second
+	redial := Redial{First: RedialFirst, Max: RedialMax}
 	for {
 		if ctx.Err() != nil {
 			return nil
 		}
-		err := c.session(ctx)
+		up, err := c.session(ctx)
 		if ctx.Err() != nil {
 			return nil
 		}
+		wait := redial.Wait(up)
 		if err != nil {
-			c.Log.Warn("link session ended", "addr", c.Addr, "err", err, "retry_in", backoff)
+			c.Log.Warn("link session ended", "addr", c.Addr, "err", err, "retry_in", wait)
+		}
+		after := time.After
+		if c.after != nil {
+			after = c.after
 		}
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-time.After(backoff):
-		}
-		backoff *= 2
-		if backoff > maxBackoff {
-			backoff = maxBackoff
+		case <-after(wait):
 		}
 	}
 }
 
-func (c *Client) session(ctx context.Context) error {
+// clock is the time of the client.
+func (c *Client) clock() time.Time {
+	if c.now != nil {
+		return c.now()
+	}
+	return time.Now()
+}
+
+// session dials, and serves the link until it ends. It gives back the
+// time for which the link was up: 0 when the dial or the hello failed.
+func (c *Client) session(ctx context.Context) (time.Duration, error) {
 	d := net.Dialer{Timeout: 5 * time.Second}
 	conn, err := d.DialContext(ctx, "tcp", c.Addr)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if c.TLS != nil {
 		// The hello has the token of the link. With TLS configured it
@@ -396,7 +456,7 @@ func (c *Client) session(ctx context.Context) error {
 		cancel()
 		if err != nil {
 			conn.Close()
-			return fmt.Errorf("transport: tls handshake with %s: %w", c.Addr, err)
+			return 0, fmt.Errorf("transport: tls handshake with %s: %w", c.Addr, err)
 		}
 		conn = tc
 	}
@@ -408,11 +468,11 @@ func (c *Client) session(ctx context.Context) error {
 		hello, err := json.Marshal(c.Hello)
 		if err != nil {
 			conn.Close()
-			return err
+			return 0, err
 		}
 		if err := c.Framer.WriteFrame(conn, hello); err != nil {
 			conn.Close()
-			return err
+			return 0, err
 		}
 	}
 	l := newLinkDepth(c.Hello.Peer, c.Hello.Format, conn, nil, c.Framer, c.Log, c.OutboxDepth)
@@ -421,11 +481,13 @@ func (c *Client) session(ctx context.Context) error {
 	c.link = l
 	c.mu.Unlock()
 	c.Log.Info("link up", "addr", c.Addr, "as", c.Hello.Peer)
+	upAt := c.clock()
 	if c.OnUp != nil {
 		c.OnUp()
 	}
 
 	l.serve(ctx, c.OnMessage)
+	up := c.clock().Sub(upAt)
 
 	c.mu.Lock()
 	if c.link == l {
@@ -433,7 +495,7 @@ func (c *Client) session(ctx context.Context) error {
 	}
 	c.mu.Unlock()
 	l.Close()
-	return nil
+	return up, nil
 }
 
 // Connected reports whether the link is up right now.
@@ -451,5 +513,5 @@ func (c *Client) Send(ctx context.Context, peer string, raw []byte) error {
 	if l == nil {
 		return fmt.Errorf("transport: link to %s is not up", c.Addr)
 	}
-	return l.Send(raw)
+	return l.SendFrom(ctx, raw)
 }

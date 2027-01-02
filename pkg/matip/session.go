@@ -2,6 +2,7 @@ package matip
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"github.com/adamf/jetway/pkg/transport"
@@ -157,7 +158,11 @@ func Accept(conn net.Conn, cfg Config, approve Approver) (*Session, error) {
 // Data packets leave through one goroutine so the receive loop never waits
 // on the peer's window (see transport.Outbox); a write that fails closes the
 // session.
-func (s *Session) Send(payload []byte) error {
+func (s *Session) Send(payload []byte) error { return s.SendFrom(context.Background(), payload) }
+
+// SendFrom is Send for a caller that has a context. A caller that reads
+// a link (transport.WithNoWait) does not wait for room in the queue.
+func (s *Session) SendFrom(ctx context.Context, payload []byte) error {
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -173,7 +178,7 @@ func (s *Session) Send(payload []byte) error {
 	}
 	out := s.out
 	s.mu.Unlock()
-	return out.Send(payload)
+	return out.SendFrom(ctx, payload)
 }
 
 // Receive returns the next Type B message.
