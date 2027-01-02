@@ -98,6 +98,16 @@ them. `max_queue` is the most messages that wait for the partner, 10,000
 when it is not set: a queue that is full takes a message only in the place
 of a less urgent one.
 
+When the link of a partner comes up again, the messages that wait for the
+partner go out at once, in the order of the backlog. They do not wait for
+the next backoff, and the backoff starts again from `initial`. A message
+that comes while the backlog goes out is sent in its turn. This is the rule
+for `tcp_accept`, for a MATIP session, for `link_dial`, and for a partner
+that is reached `via` such a link. Jetway opens the link of a `tcp_dial`,
+`https_post` or `filedrop` partner when it sends. For such a partner the
+send at the next backoff is the first that reaches it, as much as `max`
+after the partner is there again.
+
 Check the configuration before you start anything:
 
 ```sh

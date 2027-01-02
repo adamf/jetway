@@ -61,6 +61,7 @@ func (n *Node) buildIngress() ([]ingress.Ingress, map[string]*ingress.TCP, error
 				return nil, nil, err
 			}
 			t.SetTokens(peerTokens(cfg.Peers))
+			t.OnUp = n.linkUp
 			if cfg.Routing.Relay {
 				// A switch's readers relay what they read onto other links;
 				// waiting on a full one would stall the reading (see
@@ -78,6 +79,7 @@ func (n *Node) buildIngress() ([]ingress.Ingress, map[string]*ingress.TCP, error
 			if err != nil {
 				return nil, nil, err
 			}
+			mp.OnUp = n.linkUp
 			if err := mp.Listen(); err != nil {
 				return nil, nil, err
 			}
@@ -255,6 +257,7 @@ func (n *Node) dialLink(p config.Peer) (egress.Sender, error) {
 		Hello:  transport.Hello{Peer: n.Config.Identity.Designator, Role: p.Egress.Role, Format: p.Format, Token: p.Token},
 		Framer: framer,
 		Log:    n.Log.With("link", name),
+		OnUp:   func() { n.linkUp(name) },
 		NoWait: n.Config.Routing.Relay,
 		OutboxDepth: func() int {
 			if n.Config.Routing.Relay {
@@ -273,8 +276,17 @@ func (n *Node) dialLink(p config.Peer) (egress.Sender, error) {
 	return egress.SenderFunc{
 		Fn:   func(ctx context.Context, raw []byte) error { return c.Send(ctx, name, raw) },
 		Desc: "link to " + p.Egress.Addr,
+		Link: name,
 	}, nil
 }
+
+// linkUp tells the router that a peer has a link again. The router then
+// sends what waits for the peer at once (egress.Router.LinkUp). Each kind
+// of link that the router does not open comes here: a link that a partner
+// dials, on a TCP or a MATIP listener, and a link that this node holds
+// open (link_dial). The router changes nothing for a peer whose messages
+// do not go on that link.
+func (n *Node) linkUp(peer string) { n.Router.LinkUp(peer) }
 
 // makeHandler builds the function every ingress calls.
 // Handler is the ingress callback: it is what turns bytes off a link into a

@@ -23,6 +23,11 @@ import (
 // client certificate or the circuit -- not from the session open, which
 // declares traffic characteristics rather than authenticating anybody.
 type MATIP struct {
+	// OnUp, when it is set, is called each time that a peer has a new
+	// session here, with the name of the peer, when Send can use the
+	// session. It is the OnUp of the TCP listener for a MATIP session.
+	OnUp func(peer string)
+
 	name     string
 	addr     string
 	tls      *tls.Config
@@ -187,6 +192,9 @@ func (m *MATIP) serve(ctx context.Context, conn net.Conn, h Handler) {
 	m.mu.Unlock()
 	metrics.Gauge("jetway_ingress_links", "open links per ingress",
 		metrics.Labels{"ingress": m.name}, float64(m.count()))
+	if m.OnUp != nil {
+		m.OnUp(peer)
+	}
 
 	defer func() {
 		m.mu.Lock()

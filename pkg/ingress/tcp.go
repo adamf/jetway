@@ -56,6 +56,12 @@ type TCP struct {
 	// queue, so a reader never waits on a peer's window.
 	NoWait      bool
 	OutboxDepth int
+	// OnUp, when it is set, is called each time that a peer has a new
+	// link here, with the name of the peer, when Send can use the link.
+	// A node gives it the LinkUp of its router, and the router then sends
+	// what waits for the peer. It is set before Start. It runs on the
+	// goroutine that reads the link, and it must not wait for the peer.
+	OnUp func(peer string)
 
 	rateLimit float64
 	burst     int
@@ -378,6 +384,9 @@ func (t *TCP) serve(ctx context.Context, conn net.Conn, h Handler, seq uint64) {
 	t.log.Info("link up", "peer", peer, "remote", remote, "framing", t.framer.Name())
 	metrics.Gauge("jetway_ingress_links", "open links per ingress",
 		metrics.Labels{"ingress": t.name}, float64(t.linkCount()))
+	if t.OnUp != nil {
+		t.OnUp(peer)
+	}
 
 	defer func() {
 		t.mu.Lock()

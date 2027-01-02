@@ -473,6 +473,83 @@ func (r *Router) linkFailed(b *backlog, peer string, err error, now time.Time) {
 	b.retryAt = now.Add(r.backoff(peer, b.fails))
 }
 
+// LinkUp tells the router that the link of a peer is up again. What waits
+// for the link goes out in the next pass, which starts at once, in the
+// order of the backlog, and the backoff of the link starts again from its
+// first step. This holds for the peer of the link and for each peer that
+// is reached through it (via). A send that fails after that is a send on a
+// link that is down: the backlog stays whole and waits the first backoff.
+//
+// The node calls it for each link that the router does not open: a link
+// that a partner dials (tcp_accept, on a TCP or a MATIP listener) and a
+// link that the node holds open (link_dial). The sender of a peer says
+// which link has its messages (Linked). A peer that the router reaches
+// with a send of its own (tcp_dial, https_post, filedrop) has no such
+// link. A call for it changes nothing: a send at the time of the backoff
+// is the only way in which the router learns that the partner is there.
+//
+// What it was before. Until v0.1.148 nothing told the router that a link
+// was up. The backlog waited for the time that the last failed send had
+// set, which is as much as 5 minutes after an outage of some minutes.
+// Each new message went behind the backlog with no send. A busy peer
+// filled its backlog in that time, and the backlog gave up its least
+// urgent messages with the link up.
+func (r *Router) LinkUp(link string) {
+	r.mu.RLock()
+	peers := r.carried(link)
+	r.mu.RUnlock()
+	var flushed []string
+	messages := 0
+	r.qmu.Lock()
+	for _, peer := range peers {
+		b := r.peers[peer]
+		if b == nil || b.waiting() == 0 {
+			continue
+		}
+		b.retryAt, b.fails, b.err = time.Time{}, 0, nil
+		flushed = append(flushed, peer)
+		messages += b.waiting()
+	}
+	r.qmu.Unlock()
+	if len(flushed) == 0 {
+		return
+	}
+	for _, peer := range flushed {
+		metrics.Counter("jetway_egress_flushes_total", "backlogs that went out because the link came up",
+			metrics.Labels{"peer": peer})
+	}
+	r.log.Info("a link is up: its backlog goes out", "link", link, "backlogs", len(flushed), "messages", messages)
+	r.wakeUp()
+}
+
+// carried is the peers whose messages go on the link of 1 peer: the peer
+// itself, when its sender says that it is on a link of its own, and each
+// peer that is reached through a peer of the list (via). The caller holds
+// mu.
+func (r *Router) carried(link string) []string {
+	on := func(peer string) string {
+		if l, ok := r.senders[peer].(Linked); ok {
+			return l.OnLink()
+		}
+		return ""
+	}
+	if link == "" || on(link) != link {
+		return nil
+	}
+	in := map[string]bool{link: true}
+	out := []string{link}
+	for grew := true; grew; {
+		grew = false
+		for peer := range r.senders {
+			if !in[peer] && in[on(peer)] {
+				in[peer], grew = true, true
+				out = append(out, peer)
+			}
+		}
+	}
+	return out
+}
+
 func (r *Router) backoff(peer string, tries int) time.Duration {
 	r.mu.RLock()
 	p := r.policy[peer]

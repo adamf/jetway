@@ -5,7 +5,7 @@ what is fixed below was found by [wholesky](https://github.com/adamf/wholesky)
 driving hundreds of embedded jetway assemblies through a simulated day of
 global airline traffic -- the widening exercise surface is the test plan.
 
-## v0.1.148 — The recovery solver holds a ferry to the pilots of its aircraft
+## v0.1.148 — The recovery solver holds a ferry to the pilots of its aircraft, and a partner whose link comes up again has its backlog at once
 - `pkg/recovery`: a ferry had pilots at each airport, 45 minutes or the
   caller's `FerryNotice` after the present. The problem had no means to
   say when pilots can be with an aircraft, or that none can come. A plan
@@ -49,6 +49,67 @@ global airline traffic -- the widening exercise surface is the test plan.
   of the ferry, or that flight itself; and the simulation alone with the
   decision of a ferry made by hand. With the fields empty each figure of
   each test of the package is as it was.
+- `pkg/egress`: a partner's link dropped and came up again, and the
+  router did not send the backlog of that partner. The next send was at
+  the time that the last failed send had set. The backoffs of a link
+  that is down double from 2 seconds to 5 minutes, and nothing told the
+  router that the link was up. Each new message went behind the backlog
+  with no send. A busy partner filled its backlog to `max_queue` in that
+  time, and the backlog refused or gave up its least urgent messages
+  with the link up. A run of wholesky with 8 carriers found it.
+- `pkg/egress`: `Router.LinkUp` tells the router that the link of a peer
+  is up. The messages that wait for the link go out in the next pass,
+  which starts at once: the most urgent band first, and a band in the
+  order in which its messages came. The backoff of the link starts again
+  from its first step. A message that comes while the backlog goes out
+  is behind it and is sent in its turn. A send that fails after the
+  link came up is a send on a link that is down. The backlog stays
+  whole, and it waits the first backoff and then 2 times as long.
+- `pkg/egress`: a sender says which link has its messages (`Linked`, and
+  the field `Link` of `SenderFunc`). The sender of a `tcp_accept` peer
+  names the link of that peer, and the sender of a `via` peer names the
+  link of the peer that it goes through. `LinkUp` sends the backlog of
+  the peer of the link and of each peer that is reached through it. A
+  peer that the router reaches with a send of its own (`tcp_dial`,
+  `https_post`, `filedrop`) has no such link. `LinkUp` changes nothing
+  for it, and its backlog waits for the backoff as before.
+- `pkg/ingress`, `pkg/node`: the TCP listener and the MATIP listener
+  have a hook `OnUp`, which they call when a peer has a new link. The
+  node gives the `LinkUp` of its router to both listeners and to each
+  link that it dials (`link_dial`).
+- `pkg/egress`: the new counter `jetway_egress_flushes_total` counts,
+  for each peer, the backlogs that went out because the link came up.
+  The log has 1 line for them (`a link is up: its backlog goes out`).
+  `jetway_egress_refused_total` and `jetway_egress_abandoned_total` no
+  longer rise for a peer whose link is up and takes messages.
+- Tests of `pkg/egress`, on a clock that the test holds. A link refuses
+  the sends of seconds 0, 2, 6, 14, 30 and 62, and the next send is at
+  second 126. The partner dials again at second 85.
+  `TestALinkThatIsUpAgainHasItsBacklogAtOnce`: 3 messages of 2 bands go
+  at second 85, the urgent one first, and a send that fails at second 90
+  is tried again at second 92.
+  `TestMessagesThatComeAfterALinkIsUpAreSentAndNotGivenUp`: with a
+  backlog of 20 at the most, the 40 messages of seconds 86 to 125 are
+  sent when they come. Before, 14 went behind the backlog, 26 were
+  refused, and none was sent.
+  `TestALinkThatIsUpAndFailsAtTheFirstSendKeepsItsBacklog`: the 3
+  messages stay, and the next sends are at seconds 87 and 91.
+  `TestAPeerThatTheRouterDialsKeepsItsBackoff`: the first send is at
+  second 126. `TestAPeerThatIsReachedThroughALinkGoesOutWithIt` and
+  `TestALinkThatIsUpWithNoBacklogChangesNothing` hold the rest. Each
+  fails with its condition taken out.
+- Tests of `pkg/node`, on loopback, with a first backoff of 1 hour:
+  `TestAPartnerThatDialsAgainHasItsBacklogAtOnce` (a TCP listener, and a
+  peer through the link), `TestALinkThatThisNodeDialsHasItsBacklogWhenItIsUp`
+  and `TestAPartnerOnAMATIPSessionHasItsBacklogWhenItIsUp`.
+- Not done: a link reads 1 frame and calls its handler before it reads
+  the next. On a node that is not a relay, a handler that answers on a
+  link with a full outbox waits as much as 5 seconds for room
+  (`transport.SendTimeout`), and for that time the node does not read
+  the link. A node with the spool on does not answer in its reader. The
+  client of a link (`transport.Client`)
+  waits 2 times as long before each dial, to 15 seconds, and that wait
+  does not start again after a link that was up.
 
 ## v0.1.147 — A carrier divides its record when a partner says that it divided its booking
 - `pkg/gateway`: a partner that divides a booking sends a carrier with an

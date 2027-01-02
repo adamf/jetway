@@ -35,14 +35,31 @@ type Sender interface {
 	Describe() string
 }
 
+// Linked is a Sender whose messages go on a link that the router does not
+// open: a link that the partner dials, a link that the node holds open, or
+// the link of another peer (via). The router cannot see such a link come
+// up. The node tells it (Router.LinkUp), and the router then sends what
+// waits for each peer whose sender is on that link.
+type Linked interface {
+	Sender
+	// OnLink is the name of the peer whose link has the messages. An
+	// empty name says that the sender is on no such link.
+	OnLink() string
+}
+
 // SenderFunc adapts a function to Sender.
 type SenderFunc struct {
 	Fn   func(ctx context.Context, raw []byte) error
 	Desc string
+	// Link is the name of the peer whose link has the messages of Fn (see
+	// Linked). It is empty for a function that reaches the partner with
+	// no such link.
+	Link string
 }
 
 func (s SenderFunc) Send(ctx context.Context, raw []byte) error { return s.Fn(ctx, raw) }
 func (s SenderFunc) Describe() string                           { return s.Desc }
+func (s SenderFunc) OnLink() string                             { return s.Link }
 
 // ---------------------------------------------------------------- TCP dial
 
@@ -327,6 +344,8 @@ func BuildWith(p config.Peer, sessions func(ctx context.Context, peer string, ra
 				return s.Send(ctx, raw)
 			},
 			Desc: "via " + through,
+			// The messages go on the link of the transit peer.
+			Link: through,
 		}, nil
 	}
 	switch p.Egress.Type {
@@ -338,6 +357,7 @@ func BuildWith(p config.Peer, sessions func(ctx context.Context, peer string, ra
 		return SenderFunc{
 			Fn:   func(ctx context.Context, raw []byte) error { return sessions(ctx, peer, raw) },
 			Desc: "reply on the inbound link",
+			Link: peer,
 		}, nil
 	case "tcp_dial":
 		return NewTCPDial(p.Egress, log)
